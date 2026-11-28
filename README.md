@@ -114,27 +114,31 @@ tab is closed. Expired subscriptions are dropped automatically.
 
 ## Rules
 
-- Two decks including 4 jokers. 11 cards each; the top card of the stock starts
-  the discard pile.
+This variant is informally called **Polish Canasta**. House rules under that
+name differ from one table to the next, so the numbers below are this game's
+defaults, not a single official standard.
+
+- Two decks including 4 jokers (2–4 decks per room). 11 cards each; the top
+  card of the stock starts the discard pile.
 - **Values**: 8/9/10 = 10, 4/5/6/7/J/Q/K and black 3 = 5, aces 20, 2s 20,
   jokers 50, red 3s 100.
-- **Wilds** are 2s and jokers. A meld must always hold **more natural cards than
-  wilds**. They stand in for any card in a set or a run.
-- **Runs** (optional, off by default): three or more cards of one suit in order,
-  from 3 up to the king. A wild may only fill a gap *inside* the run, and a run
+- **A lay** is a set or a run. You may lay either at any time.
+- **Sets** are three or more cards of one rank. **Wilds** are 2s and jokers; they
+  stand in for any card, and a lay must always hold **more natural cards than
+  wilds**.
+- **Runs**: three or more cards of one suit in order, from 3 up to the king. A wild may only fill a gap *inside* the run, and a run
   grows one card at either end. Aces are left out of runs, because a wild 2 would
   make A-2-3-4-5 ambiguous. A run of canasta size is a canasta like any other,
   and a wild in a run is taken by the card it stands for, in that suit.
 - **Red 3s** score 100 and are replaced from the stock with an extra draw (which
   can cascade).
-- **Black 3s** cannot be melded; discarding one blocks the discard pile.
+- **Black 3s** cannot be laid; discarding one blocks the discard pile.
 - **Discard pile**: anyone may take it on their turn as long as no black 3 is on
   top and the top card can be used with cards in hand or on their team's table.
-- **You must meld before discarding** after drawing from the stock — unless the
-  hand contains no legal meld at all.
-- **Getting on the board**: the melds a team lays before opening must total 60
-  points (90 from 1000, 120 from 1500) — lay two melds in one turn if needed.
-  The first meld needs at least 3 naturals.
+- **You must lay before discarding** after drawing from the stock — unless the
+  hand contains nothing you can lay.
+- **Getting on the board**: the lays a team makes before opening must total 60
+  points (90 from 1000, 120 from 1500). The first lay needs at least 3 naturals.
 - **Canastas**: the team's first canasta scores 200, each further canasta 100,
   and a canasta with no wilds adds 100 (so a clean first canasta is 300).
 - **Going out** (playing your last card) adds 100 and needs at least one canasta
@@ -145,9 +149,9 @@ tab is closed. Expired subscriptions are dropped automatically.
 - **Drawing**: one card at the start of a turn (stock or, when allowed, the
   pile), plus one replacement for each red 3 turned up. Playing cards from your
   hand never draws.
-- **Stealing wilds**: a 2 or joker sitting in a meld that is not yet a canasta
+- **Stealing wilds**: a 2 or joker sitting in a lay that is not yet a canasta
   can be swapped out, on your turn, for the natural card it stands for — a card
-  of that meld's rank, or, in a run, the card of the gap it fills, in the run's
+  of that lay's rank, or, in a run, the card of the gap it fills, in the run's
   suit. Anyone may do it, on their own team's table or the opponents'. The wild
   comes into your hand.
 - The game ends when a team reaches **2000** points.
@@ -159,15 +163,16 @@ The numbers above are the defaults. The host can change them per room:
 | Setting | Default | Range |
 |---|---|---|
 | Game target | 2000 | 500–10000 |
+| Decks (each with 2 jokers) | 2 | 2–4 |
 | Cards per hand | 11 | 7–15 |
 | Opens at (under 1000 / 1000–1499 / 1500+) | 60 / 90 / 120 | 10–200 / 30–300 / 50–400 |
 | Clean bonus / first canasta / further canasta | 100 / 200 / 100 | 0–1000 |
 | Red three | 100 | 0–500 |
 | Double red threes for a team with all four | off | switch |
-| Runs (same-suit sequences) | off | switch |
+| Hide names at the table | off | switch |
 | Going out | 100 | 0–500 |
-| Naturals per meld | 3 | 2–5 |
-| Meld size cap | 12 | 7–15 |
+| Naturals per lay | 3 | 2–5 |
+| Lay size cap | 12 | 7–15 |
 | Canasta size | 7 | 5–9 |
 
 Card values and the black-3 pile block are fixed. Your choices are remembered
@@ -177,15 +182,23 @@ room's rules in the lobby and in the in-game help sheet: the **Rules** button in
 the table bar opens a one-screen summary of a turn, and **?** opens the full
 rules and scoring. New players see the short sheet once.
 
+**Game log**: the **Log** button in the table bar opens every event of the game
+so far, grouped by round and oldest first. It keeps the last 200 events.
+
+**Hide names** is a room setting, off by default. The lobby always shows real
+names so players can find and pair with each other; once the cards are dealt,
+every other player appears as their seat label (*Player A*, *Player B*, …) at the
+table and in the log, while you still see your own name.
+
 **Best move** is a hint, not a rule. Turn it on under *My preferences* on the
 start page and a **Best move** button appears on your turn; it suggests the
-whole turn (melds *and* the final discard) and always asks before playing.
+whole turn (lays *and* the final discard) and always asks before playing.
 
 ### Testing with bots
 
 Every empty seat in the lobby has an **Add bot** button (host only), and the
 moment a real player joins that seat the button is replaced by their name. Bots
-play simply: draw, meld when they can, discard. Tapping a bot row makes it your
+play simply: draw, lay cards when they can, discard. Tapping a bot row makes it your
 partner straight away, since a bot never picks anyone back.
 
 Next to **Add bot** the host also has **Pair players**: tap the button, then tap
@@ -227,7 +240,7 @@ back to the foreground, and resumes the seat on every reconnect.
 The table is built for a phone first: 44px touch targets, safe-area padding for
 notched screens, and layouts checked down to 320px. Cards can be reorganised by
 dragging (the order is remembered per room, and **Sort** restores the default),
-and a card can be dragged straight onto a meld, onto a wild to swap it, or onto
+and a card can be dragged straight onto a lay, onto a wild to swap it, or onto
 the discard pile. Dragging uses pointer events, so it behaves the same on Chrome,
 Firefox, desktop and touch.
 

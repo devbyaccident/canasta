@@ -109,6 +109,7 @@ export function createGame(opts: NewGameOptions): GameState {
     wentOutSeat: null,
     scores: null,
     lastAction: null,
+    log: [],
   };
   dealRound(game, opts.seed ?? Math.floor(Math.random() * 2 ** 31), opts.deck);
   return game;
@@ -116,7 +117,7 @@ export function createGame(opts: NewGameOptions): GameState {
 
 function dealRound(game: GameState, seed: number, deck?: Card[]): void {
   const players = game.seats.filter((p): p is PlayerState => p !== null);
-  let cards = deck ? deck.slice() : shuffle(buildDeck(), rng(seed));
+  let cards = deck ? deck.slice() : shuffle(buildDeck(game.rules.decks), rng(seed));
 
   for (const p of players) {
     p.hand = [];
@@ -193,6 +194,7 @@ function dealRound(game: GameState, seed: number, deck?: Card[]): void {
   game.meldedThisTurn = false;
   game.firstTurn = true;
   game.lastAction = `Round ${game.round} dealt. ${dealtReds} red three${dealtReds === 1 ? "" : "s"} revealed.`;
+  appendLog(game, game.lastAction);
 }
 
 // ---------------------------------------------------------------------------
@@ -215,6 +217,15 @@ function nextSeat(game: GameState): number {
   return (game.currentSeat + 1) % count;
 }
 
+/** Keep saves small: older lines drop off the front of the log. */
+export const MAX_LOG = 200;
+
+/** Record one event for the log sheet (lastAction stays the single-line bar). */
+function appendLog(game: GameState, text: string): void {
+  game.log.push({ round: game.round, text });
+  if (game.log.length > MAX_LOG) game.log.splice(0, game.log.length - MAX_LOG);
+}
+
 function endTurn(game: GameState, lastAction: string): void {
   game.mustMeldAfterDraw = false;
   game.drewFromStock = false;
@@ -223,6 +234,7 @@ function endTurn(game: GameState, lastAction: string): void {
   game.stage = "mustDraw";
   game.currentSeat = nextSeat(game);
   game.lastAction = lastAction;
+  appendLog(game, lastAction);
   // "Taken by X" is only worth showing while X still holds the turn.
   if (game.pileTakenBy !== null && game.currentSeat !== game.pileTakenBy) game.pileTakenBy = null;
 }
@@ -368,6 +380,7 @@ function drawStock(game: GameState, seat: number): string | null {
     reds > 0
       ? `Seat ${seat + 1} drew a red three${reds > 1 ? ` (${reds}x)` : ""} and drew again.`
       : `Seat ${seat + 1} drew from the stock.`;
+  appendLog(game, game.lastAction);
 
   if (game.stock.length === 0) {
     endRoundWithoutGoingOut(game);
@@ -395,6 +408,7 @@ function drawDiscard(game: GameState, seat: number): string | null {
   game.drewFromStock = false;
   game.mustMeldAfterDraw = false;
   game.lastAction = `Seat ${seat + 1} took the discard pile (${pile.length} card${pile.length === 1 ? "" : "s"}).`;
+  appendLog(game, game.lastAction);
   return null;
 }
 
@@ -411,9 +425,9 @@ function placeMeld(
   // A run's rank is its lowest card, which may be a 3; the shape rules then
   // decide whether threes are allowed at all.
   if (form.shape !== "run" && meldId === null && (rank === "3" || rank === "JOKER")) {
-    return "Threes and jokers cannot form a meld.";
+    return "Threes and jokers cannot be laid.";
   }
-  if (rank === "JOKER") return "Threes and jokers cannot form a meld.";
+  if (rank === "JOKER") return "Threes and jokers cannot be laid.";
   const player = game.seats[seat]!;
   const team = teamOf(game, seat);
 
@@ -426,7 +440,7 @@ function placeMeld(
     if (!c) return "That card is not in your hand.";
     cards.push(c);
   }
-  if (!cards.some((c) => !isWild(c))) return "A meld needs at least one natural card.";
+  if (!cards.some((c) => !isWild(c))) return "A lay needs at least one natural card.";
   if (cards.some(isJoker) && cards.length === 1) return "Jokers are wild.";
   const existingMeld = meldId === null ? null : team.melds.find((m) => m.id === meldId);
   // Adding to an existing meld keeps its shape whatever the client labels it;
@@ -452,7 +466,7 @@ function placeMeld(
     const shapeErr = validateMeldShape(game.rules, rank, cards, shape === "run" ? { startSuit: form.startSuit } : undefined);
     if (shapeErr) return shapeErr;
   } else {
-    if (!existingMeld) return "That meld is not on your team's table.";
+    if (!existingMeld) return "That lay is not on your team's table.";
     if (existingMeld.locked) return "That canasta is closed.";
     if (!isRunShape(existingMeld.shape) && existingMeld.rank !== rank) return `That meld is ${existingMeld.rank}s.`;
     const addErr = validateAddToMeld(game.rules, existingMeld, cards);
@@ -513,8 +527,8 @@ function placeMeld(
   game.meldedThisTurn = true;
   game.lastAction =
     shape === "run"
-      ? `Seat ${seat + 1} melded ${cards.length} card${cards.length === 1 ? "" : "s"} into a run.`
-      : `Seat ${seat + 1} melded ${cards.length} card${cards.length === 1 ? "" : "s"} into ${rank}s.`;
+      ? `Seat ${seat + 1} laid ${cards.length} card${cards.length === 1 ? "" : "s"} as a run.`
+      : `Seat ${seat + 1} laid ${cards.length} card${cards.length === 1 ? "" : "s"} as ${rank}s.`;
 
   // Laying the last card goes out — but only if the team has (or this meld
   // just made) a canasta; otherwise there would be nothing to discard, and the
@@ -591,6 +605,7 @@ export function gameFromView(view: GameView, hand: Card[], seat: number): GameSt
     seatTeams: view.seatTeams,
     firstTurn: view.firstTurn,
     lastAction: "",
+    log: [],
     wentOutSeat: null,
     pendingDrawn: null,
   } as unknown as GameState;
@@ -763,7 +778,7 @@ export function bestMove(
       for (let w = 0; w <= Math.min(2, wilds.length); w++) addRank(rank, cards, null, wilds.slice(0, w));
     }
   }
-  if (game.rules.runsAllowed === true && canMeldNow) {
+  if (canMeldNow) {
     candidates.push(...runCandidates(game, naturals, wildPool));
     // Runs already on the table grow a card at either end.
     for (const meld of team.melds) {
@@ -928,24 +943,23 @@ export function hasLegalMeld(game: GameState, seat: number): boolean {
       }
     }
   }
-  if (game.rules.runsAllowed === true) {
-    for (const meld of team.melds) {
-      if (!isRunShape(meld.shape)) continue;
-      for (const c of player.hand) {
-        if (isWild(c) || c.rank === "3") continue;
-        const res = applyAction(structuredClone(game), seat, {
-          type: "meld", meldId: meld.id, rank: meld.rank, cardIds: [c.id],
-        });
-        if (res.ok) return true;
-      }
-    }
-    const naturals = player.hand.filter((c) => !isWild(c) && c.rank !== "3");
-    for (const run of runCandidates(game, naturals, player.hand.filter(isWild))) {
+  for (const meld of team.melds) {
+    if (!isRunShape(meld.shape) || meld.locked) continue;
+    for (const c of player.hand) {
+      if (isWild(c) || c.rank === "3") continue;
       const res = applyAction(structuredClone(game), seat, {
-        type: "meld", meldId: null, rank: run.rank, cardIds: run.cards.map((c) => c.id), shape: "run", startSuit: run.startSuit,
+        type: "meld", meldId: meld.id, rank: meld.rank, cardIds: [c.id],
       });
       if (res.ok) return true;
     }
+  }
+  // Runs are always in play, so a hand that can only make a run still counts.
+  const naturals = player.hand.filter((c) => !isWild(c) && c.rank !== "3");
+  for (const run of runCandidates(game, naturals, player.hand.filter(isWild))) {
+    const res = applyAction(structuredClone(game), seat, {
+      type: "meld", meldId: null, rank: run.rank, cardIds: run.cards.map((c) => c.id), shape: "run", startSuit: run.startSuit,
+    });
+    if (res.ok) return true;
   }
   return false;
 }
@@ -967,7 +981,7 @@ function doDiscard(game: GameState, seat: number, cardId: string): string | null
     }
   }
   if (game.drewFromStock && !game.meldedThisTurn && hasLegalMeld(game, seat)) {
-    return "After drawing from the stock you must place a meld (new or onto an existing one) before discarding.";
+    return "After drawing from the stock you must lay cards (or add to a lay) before discarding.";
   }
 
   player.hand = player.hand.filter((c) => c.id !== card.id);
@@ -1000,7 +1014,7 @@ function passTurn(game: GameState, seat: number): string | null {
     return "Your team has a canasta — discard the last card to go out.";
   }
   if (game.drewFromStock && !game.meldedThisTurn && hasLegalMeld(game, seat)) {
-    return "You must meld before passing.";
+    return "You must lay cards before passing.";
   }
   endTurn(game, `Seat ${seat + 1} had to keep ${cardLabel(player.hand[0]!)}.`);
   return null;
@@ -1022,7 +1036,7 @@ function takeWild(
   const player = game.seats[seat]!;
   const team = game.teams.find((t) => t.melds.some((m) => m.id === meldId));
   const meld = team?.melds.find((m) => m.id === meldId);
-  if (!team || !meld) return "There is no such meld on the table.";
+  if (!team || !meld) return "That lay is not on the table.";
   const run = isRunShape(meld.shape);
   if (meld.locked || meld.canasta) {
     return run
@@ -1030,7 +1044,7 @@ function takeWild(
       : `That ${meld.rank} meld is a canasta — its wilds cannot be taken.`;
   }
   const wild = meld.cards.find((c) => c.id === wildId);
-  if (!wild) return "That card is not in the meld.";
+  if (!wild) return "That card is not in the lay.";
   if (!isWild(wild)) return "Only wild cards (2s and jokers) can be taken.";
   const card = player.hand.find((c) => c.id === cardId);
   if (!card) return "That card is not in your hand.";
@@ -1064,8 +1078,8 @@ function takeWild(
   const after = [...meld.cards.filter((c) => c.id !== wildId), card];
   const naturals = after.filter((c) => !isWild(c)).length;
   const wildsLeft = after.filter(isWild).length;
-  if (naturals < 1) return "That meld has no naturals left to take the wild.";
-  if (wildsLeft > naturals) return "That meld would have more wilds than naturals.";
+  if (naturals < 1) return "That lay has no naturals left to take the wild.";
+  if (wildsLeft > naturals) return "That lay would have more wilds than naturals.";
 
   const previousValue = team.meldValue;
   meld.cards = run ? sortRun(after) : sortMeld(after);
@@ -1086,6 +1100,7 @@ function takeWild(
   game.lastAction = run
     ? `Seat ${seat + 1} took ${cardLabel(wild)} from a run${another} and swapped in ${cardLabel(card)}.`
     : `Seat ${seat + 1} took ${cardLabel(wild)} from the ${meld.rank}s${another} and swapped in ${cardLabel(card)}.`;
+  appendLog(game, game.lastAction);
   return null;
 }
 
@@ -1139,6 +1154,7 @@ function endRound(game: GameState, wentOutSeat: number | null): void {
   } else {
     game.lastAction = `The stock ran out. Round ${game.round} scored.`;
   }
+  appendLog(game, game.lastAction);
 }
 
 function endRoundWithoutGoingOut(game: GameState): void {

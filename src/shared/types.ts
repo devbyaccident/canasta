@@ -29,11 +29,13 @@ export interface GameRules {
   maxMeldSize: number;
   /** Cards in a meld for it to count as a canasta. */
   canastaSize: number;
+  /** Standard decks in play (each with two jokers). Minimum 2. */
+  decks: number;
   /**
-   * Allow same-suit runs as a meld shape (3-4-5 of one suit) beside same-rank
-   * sets. Off by default, so a room plays sets only unless the host says yes.
+   * Replace other players' names with their seat label at the table and in
+   * the log. The lobby always shows real names so players can pair up.
    */
-  runsAllowed?: boolean;
+  hideNames?: boolean;
 }
 
 export type Suit = "S" | "H" | "D" | "C";
@@ -48,8 +50,8 @@ export interface Card {
   id: string;
   rank: Rank;
   suit: CardSuit;
-  /** 1 for red suits / red jokers. Used for wild-red 3s? No: 3s are not wild. */
-  deck: 0 | 1;
+  /** Which copy of the card this is: 0, 1, 2… with one copy per deck. */
+  deck: number;
 }
 
 export type Color = "black" | "red" | "joker";
@@ -173,8 +175,16 @@ export interface GameState {
   /** Seat (if any) that ended the round by going out. */
   wentOutSeat: number | null;
   scores: RoundScoreLine[] | null;
-  /** Human-readable description of the last action, for the table log. */
+  /** Human-readable description of the last action, for the table bar. */
   lastAction: string | null;
+  /** Every event this game, oldest first, capped at MAX_LOG entries. */
+  log: GameLogEntry[];
+}
+
+/** One line of the game log. `round` lets the sheet group events by round. */
+export interface GameLogEntry {
+  round: number;
+  text: string;
 }
 
 export type ClientAction =
@@ -297,6 +307,8 @@ export interface GameView {
   /** True if the current player may pick up the discard pile. */
   discardPickupAllowed: boolean;
   lastAction: string | null;
+  /** The game log, oldest first, with seated names already applied. */
+  log: GameLogEntry[];
   scores: RoundScoreLine[] | null;
   /** Team index of each seat, for drawing partner/opponent marks. */
   seatTeams: number[];

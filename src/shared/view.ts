@@ -51,7 +51,30 @@ export function buildRoomView(room: Room, seat: number | null): RoomView {
   };
 }
 
-export function buildGameView(game: GameState): GameView {
+/**
+ * Swap seat references ("Seat 2", "Seat 2's") in a log line for the names a
+ * viewer should see. Used for game events, which the engine words generically
+ * so the name rule can live here.
+ */
+export function maskLog(text: string, nameOf: (seat: number) => string): string {
+  return text.replace(/\bSeat (\d+)\b/g, (_, n: string) => {
+    const seat = Number(n) - 1;
+    return seat >= 0 ? nameOf(seat) : _;
+  });
+}
+
+/**
+ * The game as one player sees it. `viewer` is null for a shared view (the log
+ * then uses seat labels); when set, names are shown for your own seat and,
+ * unless the room hides them, for everyone.
+ */
+export function buildGameView(game: GameState, viewer: number | null = null): GameView {
+  const hide = game.rules.hideNames === true;
+  const nameOf = (seat: number): string => {
+    const name = game.seats[seat]?.name;
+    if (!name) return seat >= 0 ? `Player ${slotLabel(seat)}` : "Nobody";
+    return hide && seat !== viewer ? `Player ${slotLabel(seat)}` : name;
+  };
   const melds: MeldView[][] = game.teams.map((t) =>
     t.melds.map((m) => {
       const shape = m.shape === "run" ? "run" : "set";
@@ -93,7 +116,8 @@ export function buildGameView(game: GameState): GameView {
     redThrees: game.redThrees,
     firstTurn: game.firstTurn,
     discardPickupAllowed: canPickUpDiscard(game, game.currentSeat),
-    lastAction: game.lastAction,
+    lastAction: game.lastAction ? maskLog(game.lastAction, nameOf) : null,
+    log: (game.log ?? []).map((e) => ({ round: e.round, text: maskLog(e.text, nameOf) })),
     scores: game.scores,
     seatTeams: game.seatTeams,
   };
@@ -103,7 +127,7 @@ export function buildClientView(room: Room, seat: number | null): ClientView {
   const game = room.game;
   return {
     room: buildRoomView(room, seat),
-    game: game ? buildGameView(game) : null,
+    game: game ? buildGameView(game, seat) : null,
     me:
       seat !== null && game?.seats[seat]
         ? {

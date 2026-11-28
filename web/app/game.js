@@ -19,7 +19,7 @@ const state = {
   selected: new Set(),
   mode: "idle", // idle | new-meld | add-to
   targetMeldId: null,
-  /** "set" or "run" while the new-meld editor is open. */
+  /** "set" or "run" while the new-lay editor is open. */
   newShape: "set",
   /** Card ids in the player's own preferred order; unknown cards sort in. */
   order: [],
@@ -136,7 +136,7 @@ onState((msg) => {
   if (!seenRules) {
     seenRules = true;
     localStorage.setItem("canasta.seenRules", "1");
-    toast("Your turn — tap the stock or the pile, meld if you can, then discard.");
+    toast("Your turn — tap the stock or the pile, lay if you can, then discard.");
   }
 });
 
@@ -309,16 +309,16 @@ function render() {
       } else if (g.phase === "playing") {
         const pick = bestMove(g, seat);
         if (pick?.kind !== "discard") {
-          toast("Meld ready — finish the turn with a discard.");
+          toast("Lay ready — finish the turn with a discard.");
           return;
         }
         discard = pick.cardId;
       }
       openBestMove(start, seat, plan, discard);
     });
-    const newMeld = button("New meld", true);
+    const newMeld = button("Lay cards", true);
     newMeld.addEventListener("click", () => beginMeld(null));
-    const add = button(runToExtend() ? "Extend run" : "Add to meld");
+    const add = button(runToExtend() ? "Add to run" : "Add to a lay");
     add.disabled = selectedNaturals().length === 0;
     add.addEventListener("click", () => beginAddTo());
     const discard = button("Discard");
@@ -339,14 +339,14 @@ function render() {
       if (shape === "run") {
         const suit = runShapeSuit();
         label.textContent = suit
-          ? `Melding a run ${runLabel(selectedNaturals())} — ${selectedValue()} points`
-          : `Melding a run — ${selectedValue()} points`;
+          ? `Laying a run ${runLabel(selectedNaturals())} — ${selectedValue()} points`
+          : `Laying a run — ${selectedValue()} points`;
       } else {
         const rank = guessedRank();
-        label.textContent = `Melding ${rank ? `${rankText(rank)}s` : "…"} — ${selectedValue()} points`;
+        label.textContent = `Laying ${rank ? `${rankText(rank)}s` : "…"} — ${selectedValue()} points`;
       }
       head.append(label);
-      if (game()?.rules?.runsAllowed === true) {
+      {
         const shapes = document.createElement("div");
         shapes.className = "shape-chips";
         for (const [key, text] of [["set", "Set"], ["run", "Run"]]) {
@@ -361,7 +361,7 @@ function render() {
         }
         head.append(shapes);
       }
-      const go = button("Place meld", true);
+      const go = button("Lay cards", true);
       go.disabled = shape === "run" ? !runShapeSuit() : !guessedRank();
       go.addEventListener("click", confirmMeld);
       const cancel = button("Cancel");
@@ -376,7 +376,7 @@ function render() {
       const head = document.createElement("div");
       head.className = "meld-editor";
       const meld = findMeld(state.targetMeldId);
-      const what = !meld ? "meld" : meld.shape === "run" ? `the run ${meld.runLabel ?? ""}` : `${rankText(meld.rank)}s`;
+      const what = !meld ? "a lay" : meld.shape === "run" ? `the run ${meld.runLabel ?? ""}` : `${rankText(meld.rank)}s`;
       head.innerHTML = `<span>Adding to ${what}</span>`;
       const go = button("Add cards", true);
       go.disabled = state.selected.size === 0;
@@ -393,10 +393,10 @@ function render() {
       const hint = document.createElement("p");
       hint.className = "hint";
       hint.textContent = canDiscard() && g.mustMeldAfterDraw
-        ? "Nothing to meld in this hand — discard one card."
+        ? "Nothing to lay in this hand — discard one card."
         : !canDiscard() && g.mustMeldAfterDraw
-          ? "You drew from the stock: meld (or add to a meld) before discarding."
-          : "Meld if you like, then discard one card.";
+          ? "You drew from the stock: lay cards (or add to a lay) before discarding."
+          : "Lay cards if you like, then discard one card.";
       controls.append(hint);
     }
   } else {
@@ -466,7 +466,6 @@ function renderRuleFacts(g) {
   text("#rule-out", r.goingOutBonus);
   text("#rule-red3", r.redThreeBonus);
   text("#rule-target", r.targetScore);
-  for (const el of document.querySelectorAll("[data-runs-only]")) el.hidden = r.runsAllowed !== true;
   const double = $("#rule-red3-double");
   if (double) double.hidden = r.redThreeDoubled !== true;
   const lockHint = $("#discard-count");
@@ -510,14 +509,14 @@ function renderMelds(g, mySeat) {
       .join(" & ");
     const head = document.createElement("header");
     head.innerHTML = `<span>${names || `Team ${teamIndex + 1}`}</span>
-      <span class="score">${g.teamScores[teamIndex]} pts · melds ${g.meldValues[teamIndex]}</span>`;
+      <span class="score">${g.teamScores[teamIndex]} pts · table ${g.meldValues[teamIndex]}</span>`;
     section.append(head);
     const row = document.createElement("div");
     row.className = "meld-row";
     if (melds.length === 0) {
       const none = document.createElement("span");
       none.className = "no-melds";
-      none.textContent = "No melds yet";
+      none.textContent = "Nothing laid yet";
       row.append(none);
     }
     const myTurnNow = g.currentSeat === mySeat && g.stage === "mustMeldOrDiscard";
@@ -575,7 +574,7 @@ function renderMelds(g, mySeat) {
 
 function meldSummary(g, teamIndex) {
   const melds = g.melds[teamIndex] ?? [];
-  if (melds.length === 0) return "no melds";
+  if (melds.length === 0) return "nothing laid";
   return melds
     .map((m) =>
       m.shape === "run"
@@ -924,6 +923,11 @@ const showSheet = (id, open) => {
   if (el) el.hidden = !open;
 };
 $("#rules-open").addEventListener("click", () => showSheet("#rules", true));
+$("#log-open").addEventListener("click", () => {
+  renderLog();
+  showSheet("#game-log", true);
+});
+$("#log-close").addEventListener("click", () => showSheet("#game-log", false));
 $("#rules-close").addEventListener("click", () => showSheet("#rules", false));
 $("#rules-more").addEventListener("click", () => {
   showSheet("#rules", false);
@@ -935,7 +939,7 @@ $("#help-short").addEventListener("click", () => {
   showSheet("#help", false);
   showSheet("#rules", true);
 });
-for (const id of ["#rules", "#help"]) {
+for (const id of ["#rules", "#help", "#game-log"]) {
   $(id).addEventListener("click", (e) => {
     if (e.target.id === id) showSheet(id, false);
   });
@@ -952,8 +956,40 @@ $("#round-over").addEventListener("keydown", (e) => {
   if (e.key === "Escape") $("#round-over").style.display = "none";
 });
 
+/** The log sheet: events grouped under the round they happened in. */
+function renderLog() {
+  const list = $("#log-list");
+  if (!list) return;
+  const entries = game()?.log ?? [];
+  list.replaceChildren();
+  if (entries.length === 0) {
+    const none = document.createElement("li");
+    none.className = "hint";
+    none.textContent = "Nothing has happened yet.";
+    list.append(none);
+    return;
+  }
+  let shown = null;
+  for (const entry of entries) {
+    if (entry.round !== shown) {
+      shown = entry.round;
+      const head = document.createElement("li");
+      head.className = "log-round";
+      head.textContent = `Round ${entry.round}`;
+      list.append(head);
+    }
+    const line = document.createElement("li");
+    line.textContent = entry.text;
+    list.append(line);
+  }
+  // Newest event first on screen when the sheet opens.
+  requestAnimationFrame(() => {
+    list.scrollTop = list.scrollHeight;
+  });
+}
+
 // ---------------------------------------------------------------------------
-// Meld helpers
+// Lay helpers
 // ---------------------------------------------------------------------------
 
 function selectedCards() {

@@ -17,7 +17,8 @@ for (let n = 0; n < 10; n++) {
   const four = n % 2 === 0;
   const names = four ? ["A", "B", "C", "D"] : ["A", "B", "C", "D", "E", "F"];
   const teams = four ? [[0, 2], [1, 3]] : [[0, 3], [1, 4], [2, 5]];
-  let game = createGame({ names, teams, rules: { targetScore: 500, runsAllowed: process.env.RUNS === "1" } });
+  const decks = Math.min(4, Math.max(2, Number(process.env.DECKS ?? 2)));
+  let game = createGame({ names, teams, rules: { targetScore: 500, decks } });
   for (let steps = 0; steps < 2000 && game.phase !== "gameOver"; steps++) {
     if (game.phase === "roundOver") {
       game = startNextRound(game);

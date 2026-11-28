@@ -122,7 +122,7 @@ test("room rules survive create, save and load; old saves fall back to defaults"
     await writeFile(join(dir, "rooms", `${room.id}.json`), JSON.stringify(older));
     const shaped = await store.loadAll();
     assert.equal(shaped[0]!.game!.teams[0]!.melds[0]!.shape, "set", "legacy meld should load as a set");
-    assert.equal(shaped[0]!.rules.runsAllowed, true);
+    assert.equal("runsAllowed" in shaped[0]!.rules, false, "a dropped rule key is normalised away");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

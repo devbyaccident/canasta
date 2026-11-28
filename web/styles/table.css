@@ -11,11 +11,23 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 10px 12px;
   font-size: 0.8rem;
   color: var(--muted);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.table-bar #round {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-bar .bar-button {
+  flex: none;
 }
 
 .bar-button {
@@ -784,4 +796,60 @@
   font-weight: 600;
   padding: 0 10px;
   min-width: 44px;
+}
+
+/* The log sheet: a scrolling list, grouped by round. */
+.game-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 55vh;
+  overflow-y: auto;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  overscroll-behavior: contain;
+}
+
+.game-log li {
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.game-log .log-round {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #123b2e;
+  font-weight: 700;
+  color: var(--accent);
+  padding-top: 8px;
+}
+
+/* On a narrow phone the bar carries four items; keep every button reachable. */
+@media (max-width: 360px) {
+  .table-bar {
+    gap: 6px;
+    padding: 8px 8px;
+    font-size: 0.72rem;
+  }
+
+  .table-bar .log,
+  .table-bar #round {
+    display: none;
+  }
+
+  .bar-button {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+  }
+
+  .bar-button#rules-open {
+    width: auto;
+    min-width: 52px;
+    padding: 0 6px;
+  }
 }

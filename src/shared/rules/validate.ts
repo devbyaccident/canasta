@@ -153,12 +153,12 @@ export function validateRunShape(
 ): string | null {
   const naturals = cards.filter((c) => !isWild(c));
   const wilds = cards.filter((c) => isWild(c));
-  if (cards.some(isUnmeldable)) return "Threes cannot be melded.";
+  if (cards.some(isUnmeldable)) return "Threes cannot be laid.";
   if (naturals.length < Math.max(3, rules.minNaturals)) {
     return `A run needs at least ${Math.max(3, rules.minNaturals)} natural cards.`;
   }
   if (cards.length > rules.maxMeldSize) {
-    return `A meld cannot grow beyond ${rules.maxMeldSize} cards.`;
+    return `A lay cannot grow beyond ${rules.maxMeldSize} cards.`;
   }
   const suit = startSuit ?? (naturals[0]!.suit as Suit);
   if (naturals.some((c) => c.suit !== suit)) return "A run is all one suit.";
@@ -195,25 +195,24 @@ export function validateMeldShape(
   run?: { startSuit?: Suit },
 ): string | null {
   if (run) {
-    if (rules.runsAllowed !== true) return "Runs are not allowed in this room.";
     return validateRunShape(rules, cards, run.startSuit);
   }
   const naturals = cards.filter((c) => !isWild(c));
   const wilds = cards.filter((c) => isWild(c));
 
   for (const c of naturals) {
-    if (c.rank !== rank) return `A ${rank} meld can only contain ${rank}s.`;
-    if (c.rank === "3") return "Threes cannot be melded.";
-    if (c.rank === "JOKER") return "Jokers are wild and cannot be a meld's rank.";
+    if (c.rank !== rank) return `A ${rank}s lay can only contain ${rank}s.`;
+    if (c.rank === "3") return "Threes cannot be laid.";
+    if (c.rank === "JOKER") return "Jokers are wild and cannot be a lay's rank.";
   }
 
-  if (rank === "3") return "Threes cannot be melded.";
+  if (rank === "3") return "Threes cannot be laid.";
 
   if (naturals.length < rules.minNaturals) {
-    return `A new meld needs at least ${rules.minNaturals} natural cards.`;
+    return `A new lay needs at least ${rules.minNaturals} natural cards.`;
   }
   if (naturals.length + wilds.length > rules.maxMeldSize) {
-    return `A meld cannot grow beyond ${rules.maxMeldSize} cards.`;
+    return `A lay cannot grow beyond ${rules.maxMeldSize} cards.`;
   }
   if (wilds.length > maxWilds(naturals.length)) {
     return `Too many wild cards for ${naturals.length} naturals (max ${maxWilds(naturals.length)}).`;
@@ -236,7 +235,7 @@ export function validateOpeningMeld(
   const total = teamMeldValue + cards.reduce((acc, c) => acc + cardValue(c), 0);
   const need = boardThreshold(rules, teamScore);
   if (total < need) {
-    return `Your team needs ${need} points on the table to get on the board (that would be ${total}). Try melding more cards at once.`;
+    return `Your team needs ${need} points on the table to get on the board (that would be ${total}). Try laying more cards at once.`;
   }
   return null;
 }
@@ -246,14 +245,13 @@ export function validateAddToMeld(
   meld: Meld,
   cards: Card[],
 ): string | null {
-  if (meld.cards.length === 0) return "That meld is empty.";
+  if (meld.cards.length === 0) return "That lay is empty.";
   if (isRunShape(meld.shape)) {
-    if (rules.runsAllowed !== true) return "Runs are not allowed in this room.";
     const combined = [...meld.cards, ...cards];
     const wilds = combined.filter(isWild).length;
     const naturals = combined.length - wilds;
     if (combined.length > rules.maxMeldSize) {
-      return `A meld cannot grow beyond ${rules.maxMeldSize} cards.`;
+      return `A lay cannot grow beyond ${rules.maxMeldSize} cards.`;
     }
     // Only the run's two ends may be extended; an interior rank is a gap,
     // which only a wild fills (and a wild's hole is already taken).
@@ -261,7 +259,7 @@ export function validateAddToMeld(
       if (isWild(card)) {
         return "A wild may only fill a gap inside a run; the ends take naturals.";
       }
-      if (card.rank === "3" || card.rank === "JOKER") return "Threes cannot be melded.";
+      if (card.rank === "3" || card.rank === "JOKER") return "Threes cannot be laid.";
       const suit = meld.startSuit ?? meld.cards.find((c) => !isWild(c))?.suit;
       if (card.suit !== suit) return "A run is all one suit.";
       const bounds = runBounds(meld.cards);
@@ -284,10 +282,10 @@ export function validateAddToMeld(
   const naturals = combined.filter((c) => !isWild(c));
   const wilds = combined.filter((c) => isWild(c));
   for (const c of naturals) {
-    if (c.rank !== rank) return `This meld is ${rank}s only.`;
+    if (c.rank !== rank) return `This lay is ${rank}s only.`;
   }
   if (combined.length > rules.maxMeldSize) {
-    return `A meld cannot grow beyond ${rules.maxMeldSize} cards.`;
+    return `A lay cannot grow beyond ${rules.maxMeldSize} cards.`;
   }
   if (wilds.length > maxWilds(naturals.length)) {
     return `Too many wild cards for ${naturals.length} naturals (max ${maxWilds(naturals.length)}).`;

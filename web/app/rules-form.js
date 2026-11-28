@@ -44,10 +44,27 @@ export function mountRuleFields(root, initial) {
     inputs.set(key, input);
   };
 
-  const game = group("Game");
+  const game = group("Table");
   for (const knob of RULE_KNOBS.filter((k) => GAME.test(k.key))) {
     field(game, knob.label, knob.key, initial[knob.key], knob.min, knob.max);
   }
+  // Each standard deck has two jokers, so more decks mean a much fatter stock.
+  for (const knob of RULE_KNOBS.filter((k) => k.key === "decks")) {
+    field(game, knob.label, knob.key, initial[knob.key], knob.min, knob.max);
+  }
+
+  // A switch, not a number: names sit behind their seat label while playing.
+  const hide = document.createElement("label");
+  hide.className = "field rule-field switch-field";
+  const hideText = document.createElement("span");
+  hideText.textContent = "Hide names at the table";
+  hide.append(hideText);
+  const hideInput = document.createElement("input");
+  hideInput.type = "checkbox";
+  hideInput.checked = initial.hideNames === true;
+  hide.append(hideInput);
+  game.append(hide);
+  inputs.set("hideNames", hideInput);
 
   const open = group("Opens at");
   THRESHOLD_LIMITS.forEach((limit, i) => {
@@ -71,21 +88,15 @@ export function mountRuleFields(root, initial) {
   bonuses.append(redDouble);
   inputs.set("redThreeDoubled", switchInput);
 
-  const shapes = group("Meld shapes");
+  const shapes = group("Table and lay sizes");
   for (const knob of RULE_KNOBS.filter((k) => SHAPE.test(k.key))) {
     field(shapes, knob.label, knob.key, initial[knob.key], knob.min, knob.max);
   }
-  // A second meld shape: same-suit sequences beside same-rank sets.
-  const runs = document.createElement("label");
-  runs.className = "field rule-field switch-field";
-  const runsText = document.createElement("span");
-  runsText.textContent = "Allow runs (same-suit sequences)";
-  const runsInput = document.createElement("input");
-  runsInput.type = "checkbox";
-  runsInput.checked = initial.runsAllowed === true;
-  runs.append(runsText, runsInput);
-  shapes.append(runs);
-  inputs.set("runsAllowed", runsInput);
+  // Runs are always in play, so the shape group just says so.
+  const runsNote = document.createElement("p");
+  runsNote.className = "field rule-field hint";
+  runsNote.textContent = "Sets and runs are both always allowed.";
+  shapes.append(runsNote);
 
   const set = (rules) => {
     const clean = normalizeRules(rules).rules;
@@ -124,6 +135,7 @@ export function describeRules(rules) {
   const r = normalizeRules(rules).rules;
   const [a, b, c] = r.boardThresholds;
   const reds = r.redThreeDoubled ? " · red 3s double ×4" : "";
-  const runs = r.runsAllowed ? " · runs on" : "";
-  return `Target ${r.targetScore} · hand ${r.handSize} · opens ${a}/${b}/${c}${reds}${runs}`;
+  const decks = r.decks !== 2 ? ` · ${r.decks} decks` : "";
+  const names = r.hideNames ? " · names hidden" : "";
+  return `Target ${r.targetScore} · hand ${r.handSize} · opens ${a}/${b}/${c}${decks}${reds}${names}`;
 }

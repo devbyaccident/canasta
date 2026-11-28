@@ -17,6 +17,7 @@
     <header class="table-bar">
       <span id="round">Round 1</span>
       <span id="log" class="log"></span>
+      <button id="log-open" class="bar-button" aria-label="Game log">Log</button>
       <button id="rules-open" class="bar-button" aria-label="Quick rules">Rules</button>
       <button id="help-open" class="bar-button" aria-label="Full rules and scoring">?</button>
     </header>
@@ -50,13 +51,14 @@
     <section id="rules" class="sheet" hidden>
       <div class="sheet-card help-card">
         <h2>How a turn works</h2>
+        <p class="hint">This game is a form of <strong>Polish Canasta</strong>. A <strong>lay</strong> is a set (same rank) or a run (same suit in order); wilds stand in for a card.</p>
         <ol class="rules">
           <li><strong>Draw</strong> one card — from the stock, or take the whole pile if its top card fits your hand or your table (and is not a black 3).</li>
-          <li><strong>Meld</strong> if you can: three or more of a rank<span data-runs-only hidden>, or three or more in one suit in order</span>. Wilds (2s and jokers) stand in for any card.</li>
-          <li><strong>Discard</strong> one card to end your turn. If you drew from the stock and have a legal meld, you must meld first.</li>
+          <li><strong>Lay</strong> if you can: three or more of a rank, or three or more of one suit in order (5♥ 6♥ 7♥). Wilds (2s and jokers) stand in for any card.</li>
+          <li><strong>Discard</strong> one card to end your turn. If you drew from the stock and have a lay you can make, you must make it first.</li>
         </ol>
         <ul class="rules">
-          <li><strong>Getting on the board:</strong> your team's first melds need <span id="rule-open-short">60</span> points and <span id="rule-naturals-short">3</span> real cards.</li>
+          <li><strong>Getting on the board:</strong> your team's first lays need <span id="rule-open-short">60</span> points and <span id="rule-naturals-short">3</span> real cards.</li>
           <li><strong>Canastas</strong> are <span id="rule-canasta-short">7</span> cards; the first is worth <span id="rule-closing-short">200</span>, and one with no wilds <span id="rule-clean-short">100</span> more.</li>
           <li><strong>Going out</strong> needs a canasta and scores +<span id="rule-out-short">100</span>. First team to <span id="rule-target-short">2000</span> wins.</li>
           <li><strong>Red 3s</strong> are points — <span id="rule-red3-short">100</span> each when you reveal them, and −100 if you are still holding one at the end.</li>
@@ -71,13 +73,15 @@
     <section id="help" class="sheet" hidden>
       <div class="sheet-card help-card">
         <h2>How to play</h2>
+        <p class="hint">This game is a form of <strong>Polish Canasta</strong>. House rules for the name vary, so the numbers below are this table's settings.</p>
         <ul class="rules">
-          <li><strong>Turn:</strong> draw from the stock (or take the pile), meld if you can, then discard one card.</li>
-          <li><strong>Meld before discarding</strong> after a stock draw — unless nothing in your hand can be melded.</li>
+          <li><strong>A lay</strong> is a set (three or more of a rank) or a run (three or more of one suit in order, 3 through king; aces are not in runs). You may lay either at any time.</li>
+          <li><strong>Wilds</strong> (2s, jokers) stand in for any card. They never outnumber real cards in a lay, and in a run a wild fills a gap in the middle (or either end) only.</li>
+          <li><strong>Runs</strong> grow one card at either end, never inside. A run that fills the middle with a wild can have that wild taken by anyone, paid with the card it stood for.</li>
+          <li><strong>Turn:</strong> draw from the stock (or take the pile), lay if you can, then discard one card.</li>
+          <li><strong>Lay before discarding</strong> after a stock draw — unless nothing in your hand can be laid.</li>
           <li><strong>Pile:</strong> anyone may take it if no black 3 is on top and the top card fits your hand or your table.</li>
-          <li data-runs-only hidden><strong>Runs:</strong> this room also allows three or more cards of one suit in order (5♥ 6♥ 7♥). A wild may only fill a gap in the middle, and a run grows one card at either end.</li>
-          <li><strong>Wilds</strong> (2s, jokers) never outnumber real cards in a meld.</li>
-          <li><strong>First meld</strong> on a team needs <span id="rule-open">60</span> points and <span id="rule-naturals">3</span> real cards.</li>
+          <li><strong>First lay</strong> on a team needs <span id="rule-open">60</span> points and <span id="rule-naturals">3</span> real cards.</li>
           <li><strong>Canastas:</strong> <span id="rule-canasta">7</span> cards. The first one is worth <span id="rule-closing">200</span>, any other <span id="rule-mixed">100</span>, and a canasta with no wilds adds <span id="rule-clean">100</span> more.</li>
           <li><strong>Going out</strong> (playing your last card) = +<span id="rule-out">100</span>, but only once your team has a canasta. The round also ends when the stock runs out.</li>
           <li><strong>Red 3s</strong> score <span id="rule-red3">100</span> each when revealed and draw a replacement. <span id="rule-red3-double">A team with all four scores double.</span> One left in hand at the end costs 100.</li>
@@ -87,6 +91,17 @@
         <div class="sheet-actions">
           <button id="help-short">Quick version</button>
           <button id="help-close" class="primary">Got it</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="game-log" class="sheet" hidden>
+      <div class="sheet-card help-card">
+        <h2>Game log</h2>
+        <p class="hint">Every draw, lay, discard and score, oldest first.</p>
+        <ol id="log-list" class="game-log"></ol>
+        <div class="sheet-actions">
+          <button id="log-close" class="primary">Close</button>
         </div>
       </div>
     </section>

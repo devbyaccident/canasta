@@ -21,10 +21,11 @@ export type NumericKnob =
   | "goingOutBonus"
   | "minNaturals"
   | "maxMeldSize"
-  | "canastaSize";
+  | "canastaSize"
+  | "decks";
 
 /** Compile-time check that the list above stays in step with GameRules. */
-const NUMERIC_ONLY: Record<Exclude<keyof GameRules, "redThreeDoubled" | "runsAllowed">, true> = {
+const NUMERIC_ONLY: Record<Exclude<keyof GameRules, "redThreeDoubled" | "hideNames">, true> = {
   targetScore: true,
   handSize: true,
   boardThresholds: true,
@@ -36,6 +37,7 @@ const NUMERIC_ONLY: Record<Exclude<keyof GameRules, "redThreeDoubled" | "runsAll
   minNaturals: true,
   maxMeldSize: true,
   canastaSize: true,
+  decks: true,
 };
 void NUMERIC_ONLY;
 
@@ -53,7 +55,8 @@ export const DEFAULT_RULES: GameRules = {
   minNaturals: 3,
   maxMeldSize: 12,
   canastaSize: 7,
-  runsAllowed: false,
+  decks: 2,
+  hideNames: false,
 };
 
 /** Score bands: under 1000 uses [0], 1000–1499 uses [1], 1500+ uses [2]. */
@@ -82,6 +85,7 @@ export const RULE_KNOBS: Knob[] = [
   { key: "minNaturals", label: "Naturals per meld", min: 2, max: 5 },
   { key: "maxMeldSize", label: "Meld size cap", min: 7, max: 15 },
   { key: "canastaSize", label: "Canasta size", min: 5, max: 9 },
+  { key: "decks", label: "Decks", min: 2, max: 4 },
 ];
 
 export const THRESHOLD_LIMITS: Array<{ label: string; min: number; max: number }> = [
@@ -132,6 +136,6 @@ export function normalizeRules(input: unknown): { rules: GameRules; notes: strin
   }
   rules.boardThresholds = clampThresholds(src.boardThresholds, notes);
   rules.redThreeDoubled = src.redThreeDoubled === true;
-  rules.runsAllowed = src.runsAllowed === true;
+  rules.hideNames = src.hideNames === true;
   return { rules, notes };
 }

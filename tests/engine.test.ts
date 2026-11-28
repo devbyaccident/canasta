@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDeck, cardValue, isRedThree, isWild } from "../src/shared/cards.ts";
 import type { Card, Rank } from "../src/shared/types.ts";
-import { DEFAULT_RULES, applyAction, bestMove, createGame, gameFromView, hasLegalMeld, startNextRound, wildSwaps } from "../src/shared/rules/engine.ts";
+import { DEFAULT_RULES, MAX_LOG, applyAction, bestMove, createGame, gameFromView, hasLegalMeld, startNextRound, wildSwaps } from "../src/shared/rules/engine.ts";
 import { buildGameView, handSize } from "../src/shared/view.ts";
 import { normalizeRules } from "../src/shared/rules/rules.ts";
 import { boardThreshold, defaultRules, maxWilds } from "../src/shared/rules/validate.ts";
@@ -169,7 +169,7 @@ test("must meld before discarding after a stock draw", () => {
   assert.equal(drawn.ok, true, drawn.error);
   const res = act(drawn.state!, 0, { type: "discard", cardId: "5S#1" });
   assert.equal(res.ok, false);
-  assert.match(res.error!, /meld/i);
+  assert.match(res.error!, /lay cards/i);
 });
 
 test("a hand with no legal meld is allowed to discard", () => {
@@ -945,12 +945,11 @@ test("drawing from the stock draws one card, plus one replacement per red three"
 // Runs (same-suit sequences)
 // ---------------------------------------------------------------------------
 
-const RUN = { runsAllowed: true };
 /** One wild in hand so laying every other card is not "the last card". */
 const SPARE = "5♣";
 
 function runTurn(hand: Card[], extra?: Record<string, unknown>) {
-  const game = meldTurn(hand, { ...RUN, ...(extra ?? {}) });
+  const game = meldTurn(hand, extra);
   // Runs are usually opened after the team is on the board; make that the
   // default so each test exercises the run rule, not the 60-point floor.
   game.teams[0]!.onBoard = true;
@@ -967,14 +966,9 @@ const runAction = (cards: Card[], suit: string, rank: string, hand?: Card[]) => 
   startSuit: suit as "S" | "H" | "D" | "C",
 });
 
-test("runs are off by default and a room can switch them on", () => {
-  assert.equal(DEFAULT_RULES.runsAllowed, false);
-  const game = meldTurn([card("5♥"), card("6♥"), card("7♥"), card("9♠")]);
-  game.teams[0]!.onBoard = true;
-  const res = act(game, 0, runAction([card("5♥"), card("6♥"), card("7♥")], "H", "5"));
-  assert.equal(res.ok, false);
-  assert.match(String(res.error), /Runs are not allowed/);
-
+test("every room can lay a run as well as a set", () => {
+  // No switch anywhere: a run is a normal lay in any room.
+  assert.equal("runsAllowed" in DEFAULT_RULES, false);
   const on = runTurn([card("5♥"), card("6♥"), card("7♥"), card("9♠")]);
   const ok = act(on, 0, runAction([card("5♥"), card("6♥"), card("7♥")], "H", "5"));
   assert.equal(ok.ok, true, ok.error);
@@ -1099,7 +1093,7 @@ test("a seven-card run is a canasta and locks its wild", () => {
 });
 
 test("the pile can be taken when its top card extends a run", () => {
-  const game = newGame({ rules: RUN });
+  const game = newGame();
   startTurn(game, 0);
   give(game, 0, [card("9♠"), card("K♠")]);
   game.teams[0]!.melds = [{
@@ -1116,14 +1110,14 @@ test("the pile can be taken when its top card extends a run", () => {
   game.discard.push(card("8♥"));
   assert.equal(act(game, 0, { type: "draw-discard" }).ok, true);
   // 4♥ sits below it.
-  const low = newGame({ rules: RUN });
+  const low = newGame();
   startTurn(low, 0);
   give(low, 0, [card("9♠"), card("K♠")]);
   low.teams[0]!.melds = [{ ...game.teams[0]!.melds[0]!, cards: [card("5♥"), card("6♥"), card("7♥")] }];
   low.discard.push(card("4♥"));
   assert.equal(act(low, 0, { type: "draw-discard" }).ok, true);
   // 8♠ is the wrong suit.
-  const wrong = newGame({ rules: RUN });
+  const wrong = newGame();
   startTurn(wrong, 0);
   give(wrong, 0, [card("9♠"), card("K♠")]);
   wrong.teams[0]!.melds = [{ ...game.teams[0]!.melds[0]!, cards: [card("5♥"), card("6♥"), card("7♥")] }];
@@ -1197,13 +1191,13 @@ test("the view labels a run and reports its shape", () => {
   const view = buildGameView(placed.state!);
   assert.equal(view.melds[0]![0]!.shape, "run");
   assert.equal(view.melds[0]![0]!.runLabel, "5–7 ♥");
-  assert.equal(view.rules?.runsAllowed, true);
 });
 
-test("normalizeRules keeps runsAllowed off unless asked", () => {
-  assert.equal(normalizeRules({}).rules.runsAllowed, false);
-  assert.equal(normalizeRules({ runsAllowed: "yes" }).rules.runsAllowed, false);
-  assert.equal(normalizeRules({ runsAllowed: true }).rules.runsAllowed, true);
+test("an old save's runsAllowed key is simply ignored", () => {
+  // Rooms used to be able to switch runs off; that key is now meaningless
+  // and must not leave a stray property behind on the normalised rules.
+  const { rules } = normalizeRules({ runsAllowed: true });
+  assert.equal("runsAllowed" in rules, false);
 });
 
 test("bestMove grows an existing run from either end", () => {
@@ -1251,7 +1245,7 @@ test("bestMove keeps a run candidate that shares cards with a set", () => {
 
 test("bestMove finds a wild swap when that is the only meld", () => {
   // The team has a 9-set holding a wild; the seat holds the third 9.
-  const game = newGame({ rules: RUN });
+  const game = newGame();
   startTurn(game, 0);
   give(game, 0, [card("9♠"), card("K♠"), card("3♣")]);
   game.teams[0]!.melds = [
@@ -1286,7 +1280,7 @@ test("a meld never loses a card, and the last card cannot be laid without a cana
 });
 
 test("a closed canasta takes no more cards", () => {
-  const game = newGame({ rules: RUN });
+  const game = newGame();
   startTurn(game, 0);
   game.teams[0]!.onBoard = true;
   give(game, 0, [card("K♠"), card("3♦")]);
@@ -1312,3 +1306,78 @@ function totalCards(game: ReturnType<typeof newGame>): number {
   const onTable = game.teams.reduce((n, t) => n + t.melds.reduce((k, m) => k + m.cards.length, 0), 0);
   return inHands + onTable + game.discard.length + game.stock.length;
 }
+
+test("the deck setting builds 2 to 4 decks with unique ids", () => {
+  assert.equal(buildDeck(2).length, 108);
+  const three = buildDeck(3);
+  assert.equal(three.length, 162);
+  assert.equal(three.filter((c) => c.rank === "JOKER").length, 6);
+  assert.equal(new Set(three.map((c) => c.id)).size, 162);
+  const four = buildDeck(4);
+  assert.equal(four.length, 216);
+  assert.equal(new Set(four.map((c) => c.id)).size, 216);
+  // A default deck is still the two-deck game.
+  assert.equal(buildDeck().length, buildDeck(2).length);
+});
+
+test("a four-deck game deals from all four decks", () => {
+  const game = createGame({ names: ["A", "B", "C", "D"], teams: [[0, 2], [1, 3]], rules: { decks: 4 } });
+  // The pile's first card may be a red 3, which leaves the pile to score.
+  const reds = game.redThrees.length;
+  assert.ok(totalCards(game) + reds >= 215, "every card is in a hand, the stock, the pile or the red-3 row");
+  const decks = new Set(game.seats.flatMap((p) => p!.hand.map((c) => c.deck)));
+  assert.ok(decks.size > 1, "hands mix cards from more than one deck");
+});
+
+test("normalizeRules keeps decks between 2 and 4", () => {
+  assert.equal(normalizeRules({}).rules.decks, 2);
+  assert.equal(normalizeRules({ decks: 3 }).rules.decks, 3);
+  assert.equal(normalizeRules({ decks: 1 }).rules.decks, 2);
+  assert.equal(normalizeRules({ decks: 9 }).rules.decks, 4);
+  assert.equal(normalizeRules({ decks: "three" }).rules.decks, 2);
+});
+
+test("the game log records each event and is capped", () => {
+  const game = newGame();
+  startTurn(game, 0);
+  const drawn = act(game, 0, { type: "draw-stock" });
+  assert.equal(drawn.ok, true, drawn.error);
+  const log = drawn.state!.log;
+  assert.ok(log.length >= 2, "the deal and the draw are logged");
+  assert.match(log[log.length - 1]!.text, /drew from the stock/);
+  assert.equal(log[log.length - 1]!.round, drawn.state!.round);
+
+  const view = buildGameView(drawn.state!, 0);
+  assert.equal(view.log.length, log.length, "the view carries the log");
+  // The log labels seats by name, not by number.
+  assert.match(view.log[view.log.length - 1]!.text, /^A drew/);
+
+  // The cap holds over a long game.
+  const long = newGame();
+  long.log = Array.from({ length: 500 }, (_, i) => ({ round: 1, text: `event ${i}` }));
+  startTurn(long, 0);
+  const after = act(long, 0, { type: "draw-stock" }).state!;
+  assert.equal(long.log.length, 500, "applying an action leaves the input alone");
+  assert.equal(after.log.length, MAX_LOG, "old lines drop off the front");
+  assert.match(after.log[MAX_LOG - 1]!.text, /drew from the stock/);
+});
+
+test("hidden names use seat labels at the table but not in the lobby", () => {
+  const game = createGame({
+    names: ["A", "B", "C", "D"],
+    teams: [[0, 2], [1, 3]],
+    deck: buildDeck(),
+    rules: { hideNames: true },
+  });
+  startTurn(game, 0);
+  const drawer = game.currentSeat;
+  const drawn = act(game, drawer, { type: "draw-stock" }).state!;
+  const mine = buildGameView(drawn, drawer);
+  const other = buildGameView(drawn, (drawer + 1) % 4);
+  const label = `Player ${String.fromCharCode(65 + drawer)}`;
+  // The drawer sees their own name; everyone else sees the seat label.
+  assert.equal(mine.lastAction, "A drew from the stock.");
+  assert.equal(other.lastAction, `${label} drew from the stock.`);
+  assert.ok(other.log.some((e) => e.text === `${label} drew from the stock.`));
+  assert.ok(mine.log.some((e) => e.text === "A drew from the stock."));
+});

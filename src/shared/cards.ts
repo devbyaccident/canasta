@@ -63,10 +63,14 @@ export function makeId(rank: Rank, suit: CardSuit, deck: 0 | 1): string {
   return `${rank}${suit}#${deck}`;
 }
 
-/** Build two standard decks including two jokers each. */
-export function buildDeck(): Card[] {
+/**
+ * Build `count` standard decks, two jokers each. The first deck keeps the
+ * short historic ids ("KH", "JOKER1") so old saves still load; later copies
+ * carry "#2", "#3"… to stay unique.
+ */
+export function buildDeck(count = 2): Card[] {
   const cards: Card[] = [];
-  for (const deck of [0, 1] as const) {
+  for (let deck = 0; deck < Math.max(1, Math.floor(count)); deck++) {
     for (const suit of SUITS) {
       for (const rank of RANKS) {
         cards.push({
