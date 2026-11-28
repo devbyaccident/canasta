@@ -1,0 +1,210 @@
+import { savedName, saveName, savedToken, clearToken, toast } from "./net.js";
+import { onState, socket } from "./session.js";
+import { enablePush, registerServiceWorker, showInstallHint } from "./push.js";
+
+const params = new URLSearchParams(location.search);
+const inviteCode = (params.get("room") || "").toUpperCase();
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const view = { app: null, room: null, me: null };
+const net = socket();
+
+let attemptedResume = false;
+let leaving = false;
+
+function boot() {
+  $("#name").value = savedName();
+  if (inviteCode) {
+    $("#code").value = inviteCode;
+  }
+  // Prefer an existing seat if we have one.
+  if (savedToken() && !attemptedResume) {
+    attemptedResume = true;
+    net.ready().then(() => net.send({ t: "resume", token: savedToken() }));
+    setTimeout(() => {
+      if (!view.room) $("#home-panel").hidden = false;
+    }, 2000);
+  } else {
+    $("#home-panel").hidden = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+onState((msg) => {
+  view.app = msg;
+  view.room = msg.view.room;
+  view.me = msg.view.me;
+  if (!view.room) return;
+  if (view.room.phase !== "lobby") {
+    // Leave the socket open and hand over to the table page.
+    if (!leaving) {
+      leaving = true;
+      setTimeout(() => location.assign(`/game.html?room=${view.room.code}`), 30);
+    }
+    return;
+  }
+  render();
+});
+
+net.on("error", (msg) => {
+  toast(msg.message);
+  if (/session|rejoin/i.test(msg.message)) {
+    clearToken();
+    $("#home-panel").hidden = false;
+    $("#lobby").hidden = true;
+  }
+});
+
+net.on("left", () => {
+  clearToken();
+  location.href = "/";
+});
+
+$("#create").addEventListener("click", async () => {
+  const name = commitName();
+  if (!name) return;
+  const max = Number($("input[name=size]:checked")?.value ?? 4);
+  await net.ready();
+  net.send({ t: "create-room", name, maxPlayers: max });
+});
+
+$("#join").addEventListener("click", async () => {
+  const name = commitName();
+  const code = ($("#code").value || "").trim().toUpperCase();
+  if (!name) return;
+  if (code.length !== 6) {
+    toast("Enter the 6-character room code.");
+    return;
+  }
+  await net.ready();
+  net.send({ t: "join-room", code, name });
+});
+
+$("#copy-code").addEventListener("click", async () => {
+  const link = `${location.origin}/?room=${view.room?.code ?? ""}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast("Invite link copied.");
+  } catch {
+    $("#invite-link").select();
+    toast("Copy the link above.");
+  }
+});
+$("#withdraw").addEventListener("click", () => net.send({ t: "withdraw-pick" }));
+$("#auto-pair").addEventListener("click", () => net.send({ t: "auto-pair" }));
+$("#start").addEventListener("click", async () => {
+  await requestNotifications();
+  net.send({ t: "start-game" });
+});
+$("#notify").addEventListener("click", () => requestNotifications());
+$("#leave-room").addEventListener("click", () => {
+  net.send({ t: "leave" });
+  clearToken();
+  location.href = "/";
+});
+
+function commitName() {
+  const name = ($("#name").value || "").trim();
+  if (name.length < 1) {
+    toast("Choose a name first.");
+    $("#name").focus();
+    return null;
+  }
+  saveName(name);
+  return name;
+}
+
+async function requestNotifications() {
+  try {
+    await registerServiceWorker();
+    await enablePush((msg) => net.send(msg));
+  } catch (err) {
+    console.warn("notifications unavailable", err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+function render() {
+  const room = view.room;
+  $("#home-panel").hidden = true;
+  $("#lobby").hidden = false;
+
+  const mySeat = view.me?.seat ?? null;
+  const isHost = mySeat !== null && mySeat === room.hostSeat;
+  const filled = room.seats.filter(Boolean).length;
+  const ready = filled === room.maxPlayers;
+
+  $("#room-code").textContent = room.code;
+  $("#invite-link").value = `${location.origin}/?room=${room.code}`;
+  $("#seat-count").textContent = `${filled} of ${room.maxPlayers}`;
+
+  // Seats: names stay masked until the two players have picked each other.
+  const list = $("#seats");
+  list.replaceChildren();
+  for (let i = 0; i < room.maxPlayers; i++) {
+    const info = room.seats[i];
+    const paired = room.myPartner === i;
+    const picked = room.myPick === i;
+    const row = document.createElement("li");
+    row.className = `seat${info ? "" : " empty"}${paired ? " paired" : ""}${mySeat === i ? " me" : ""}`;
+    const label = document.createElement("span");
+    label.className = "label";
+    label.textContent = room.labels[i];
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent =
+      paired || mySeat === i
+        ? info?.name ?? "Empty"
+        : info
+          ? `${info.name.slice(0, 1)}${"•".repeat(Math.max(2, Math.min(8, info.name.length - 1)))}`
+          : "Empty";
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    if (mySeat === i) tag.textContent = isHost ? "you · host" : "you";
+    else if (paired) tag.textContent = "partner ✓";
+    else if (picked) tag.textContent = "picked";
+    else if (info && !info.connected) tag.textContent = "offline";
+    row.append(label, name, tag);
+    if (info && mySeat !== i && !paired && mySeat !== null && view.me?.seat !== null) {
+      row.classList.add("pickable");
+      row.addEventListener("click", () => net.send({ t: "pick-partner", seat: i }));
+    }
+    list.append(row);
+  }
+
+  const status = $("#pair-status");
+  if (!ready) {
+    const missing = room.maxPlayers - filled;
+    status.textContent = `Waiting for ${missing} more player${missing === 1 ? "" : "s"}… Share the link above.`;
+  } else if (room.myPartner !== null) {
+    status.textContent = `You're partnered with ${room.seats[room.myPartner]?.name}.`;
+  } else if (room.myPick !== null) {
+    status.textContent = `You picked ${room.labels[room.myPick]}. Waiting for them to pick you back…`;
+  } else {
+    status.textContent = "Tap someone to ask them to be your partner.";
+  }
+
+  $("#withdraw").hidden = room.myPick === null || room.myPartner !== null;
+  $("#auto-pair").hidden = !isHost;
+  $("#start").hidden = !isHost;
+
+  const teamsReady = room.seats.every(
+    (s, i) => !s || room.pairing.some((p) => p.fromSeat === i || p.toSeat === i),
+  );
+  $("#start").disabled = !ready || !teamsReady;
+  $("#start").textContent = !ready
+    ? "Waiting for players…"
+    : teamsReady
+      ? "Deal the cards"
+      : "Everyone needs a partner";
+}
+
+showInstallHint($("#install-hint"));
+void registerServiceWorker();
+boot();

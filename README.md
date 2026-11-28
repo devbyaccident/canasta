@@ -1,0 +1,103 @@
+# Canasta
+
+A small, private Canasta game for 4 or 6 players, played on a phone. Two decks
+with jokers, 11-card hands, game to 2000 points. Host a room, share the code,
+pick your partner, and get a push notification when it is your turn.
+
+- **4 players** — two teams of two
+- **6 players** — three teams of two
+
+## Run it
+
+```sh
+npm install
+npm run build          # generate web/shared (browser ES modules from src/shared)
+npm start              # http://localhost:3000
+```
+
+Environment variables:
+
+| Variable       | Default                  | Notes                                            |
+| -------------- | ------------------------ | ------------------------------------------------ |
+| `PORT`         | `3000`                   | HTTP port                                        |
+| `HOST`         | `0.0.0.0`                | Bind address                                     |
+| `PUBLIC_URL`   | `http://localhost:PORT`  | Used for invite links and the push subject       |
+| `DATA_DIR`     | `./data`                 | Room snapshots and VAPID keys                    |
+| `WEB_ROOT`     | `./web`                  | Static files                                     |
+| `PUSH_SUBJECT` | `mailto:canasta@<host>`  | VAPID contact (a real address is polite)         |
+
+### Docker
+
+```sh
+docker compose up -d --build
+```
+
+The compose file publishes port `3000` and keeps state in the `canasta-data`
+volume. Put Caddy (or any TLS proxy) in front — Web Push *requires* HTTPS apart
+from `localhost`.
+
+### Caddy
+
+```caddy
+canasta.example.com {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+Caddy terminates TLS and proxies the WebSocket upgrade automatically.
+
+## Notifications on phones
+
+- **Android (Chrome)**: tap *Turn notifications* in the lobby and allow them.
+- **iPhone / iPad (iOS 16.4+)**: Web Push only works after installing the app.
+  In Safari tap *Share → Add to Home Screen*, then open Canasta from the Home
+  Screen and tap *Turn notifications*.
+
+The server generates a VAPID key pair on first start (`data/vapid.json`) and
+sends a push to the current player whenever the turn passes to them while their
+tab is closed. Expired subscriptions are dropped automatically.
+
+## Rules
+
+- Two decks including 4 jokers. 11 cards each; the top card of the stock starts
+  the discard pile.
+- **Values**: 8/9/10 = 10, 4/5/6/7/J/Q/K and black 3 = 5, aces 20, 2s 20,
+  jokers 50, red 3s 100.
+- **Wilds** are 2s and jokers. A meld must always hold **more natural cards than
+  wilds**.
+- **Red 3s** score 100 and are replaced from the stock with an extra draw (which
+  can cascade).
+- **Black 3s** cannot be melded; discarding one blocks the discard pile.
+- **Discard pile**: anyone may take it on their turn as long as no black 3 is on
+  top and the top card can be used with cards in hand or on their team's table.
+- **You must meld before discarding** after drawing from the stock — unless the
+  hand contains no legal meld at all.
+- **Getting on the board**: the melds a team lays before opening must total 60
+  points (90 from 1000, 120 from 1500) — lay two melds in one turn if needed.
+  The first meld needs at least 3 naturals.
+- **Canastas**: a clean (all natural) canasta scores 300, the first canasta
+  scores 200, each further canasta 100. Going out adds 100.
+- **Going out** needs at least one canasta on the team's table. The round also
+  ends when the stock runs out.
+- The game ends when a team reaches **2000** points.
+
+## Development
+
+```sh
+npm test          # engine + room tests (node:test)
+npm run typecheck # tsc --noEmit
+npm run dev       # server with reload-free TS stripping
+```
+
+Layout:
+
+```
+src/shared/    pure rules engine, types, protocol, views (shared with browser)
+src/server/    HTTP + WebSocket server, rooms, persistence, push
+web/           static client (lobby, table, service worker, manifest)
+scripts/       build-web.mjs turns src/shared into browser ES modules
+```
+
+Rooms are persisted as JSON snapshots after every action, so a restart keeps
+games intact. A seat is reserved for five minutes after a disconnect; the client
+stores its seat token so a refresh resumes the same hand.

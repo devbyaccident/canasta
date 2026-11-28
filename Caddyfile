@@ -1,0 +1,7 @@
+# Reverse proxy for the Canasta container. Caddy obtains a certificate for
+# the host name automatically and passes the WebSocket upgrade straight through.
+
+canasta.example.com {
+	encode gzip zstd
+	reverse_proxy canasta:3000
+}

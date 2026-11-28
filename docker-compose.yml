@@ -1,0 +1,15 @@
+services:
+  canasta:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # Set this to the public https URL you serve from Caddy.
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      PUSH_SUBJECT: ${PUSH_SUBJECT:-mailto:canasta@example.com}
+    volumes:
+      - canasta-data:/data
+
+volumes:
+  canasta-data:

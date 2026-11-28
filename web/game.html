@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#0b3d2e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Canasta</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="stylesheet" href="/styles/app.css" />
+    <link rel="stylesheet" href="/styles/table.css" />
+  </head>
+  <body class="table-body">
+    <header class="table-bar">
+      <span id="round">Round 1</span>
+      <span id="log" class="log"></span>
+      <button id="help-open" class="bar-button" aria-label="How to play">?</button>
+    </header>
+
+    <main class="table">
+      <section id="opponents" class="opponents" aria-label="Other players"></section>
+
+      <section class="centre">
+        <div class="pile">
+          <button id="stock" class="card-slot" aria-label="Draw from stock"></button>
+          <span class="pile-label">Stock</span>
+        </div>
+        <div class="pile">
+          <button id="discard" class="card-slot" aria-label="Take the discard pile"></button>
+          <span id="discard-count" class="pile-label">Pile</span>
+        </div>
+      </section>
+
+      <section id="melds" class="melds" aria-label="Melds"></section>
+
+      <section class="my-area">
+        <div class="hand-head">
+          <span id="hand-count">0 in hand</span>
+        </div>
+        <div id="hand" class="hand" role="group" aria-label="Your hand"></div>
+        <div id="controls" class="controls"></div>
+      </section>
+    </main>
+
+    <section id="help" class="sheet" hidden>
+      <div class="sheet-card help-card">
+        <h2>How to play</h2>
+        <ul class="rules">
+          <li><strong>Turn:</strong> draw from the stock (or take the pile), meld if you can, then discard one card.</li>
+          <li><strong>Meld before discarding</strong> after a stock draw — unless nothing in your hand can be melded.</li>
+          <li><strong>Pile:</strong> anyone may take it if no black 3 is on top and the top card fits your hand or your table.</li>
+          <li><strong>Wilds</strong> (2s, jokers) never outnumber real cards in a meld.</li>
+          <li><strong>First meld</strong> on a team needs 60 points and 3 real cards (90/120 at higher scores).</li>
+          <li><strong>Canastas:</strong> 7 cards. Clean = 300, first = 200, others = 100. Going out = +100.</li>
+          <li><strong>Go out</strong> once your team has a canasta. The round also ends when the stock runs out.</li>
+          <li><strong>Red 3s</strong> score 100 and draw a replacement. Game to 2000.</li>
+        </ul>
+        <button id="help-close" class="primary">Got it</button>
+      </div>
+    </section>
+
+    <section id="round-over" class="sheet" hidden>
+      <div class="sheet-card">
+        <h2 id="round-title">Round complete</h2>
+        <table class="scores">
+          <tbody id="score-table"></tbody>
+        </table>
+        <button id="next-round" class="primary">Deal next round</button>
+        <p id="waiting-host" class="hint">Waiting for the host to deal…</p>
+      </div>
+    </section>
+
+    <script type="module" src="/app/game.js"></script>
+  </body>
+</html>

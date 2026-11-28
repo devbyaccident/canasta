@@ -1,0 +1,25 @@
+{
+  "name": "Canasta",
+  "short_name": "Canasta",
+  "description": "Private rooms of Canasta for 4 or 6 players, with turn notifications.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#07251b",
+  "theme_color": "#0b3d2e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

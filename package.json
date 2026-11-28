@@ -1,0 +1,28 @@
+{
+  "name": "canasta",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "build": "node scripts/build-web.mjs",
+    "start": "node --experimental-strip-types --no-warnings src/server/index.ts",
+    "dev": "node --experimental-strip-types --no-warnings --watch src/server/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --no-warnings --test tests/",
+    "prestart": "node scripts/build-web.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/web-push": "^3.6.4",
+    "@types/ws": "^8.18.2",
+    "playwright-core": "^1.65.1",
+    "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7",
+    "ws": "^8.23.1"
+  }
+}

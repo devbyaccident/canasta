@@ -1,0 +1,439 @@
+// Server-side orchestration: rooms in memory, sockets, game actions and push.
+//
+// The HTTP layer (index.ts) owns static files and the API; this file owns the
+// realtime protocol. Every mutation ends with `broadcast(room)`, which sends
+// each connected player their own redacted view.
+
+import type { WebSocket } from "ws";
+import type { ClientMessage, ServerMessage } from "../shared/protocol.ts";
+import { encode } from "../shared/protocol.ts";
+import type { Room } from "../shared/types.ts";
+import { applyAction, createGame, startNextRound } from "../shared/rules/engine.ts";
+import { buildClientView } from "../shared/view.ts";
+import { Store } from "./persistence.ts";
+import {
+  autoPair,
+  buildTeams,
+  createRoom,
+  findSeatByToken,
+  isSeated,
+  pickOf,
+  proposePairing,
+  removeSeat,
+  seatPlayer,
+  withdrawPairing,
+} from "./rooms.ts";
+import { addSubscription, notifyTurn, removeSubscriptions } from "./push.ts";
+
+interface Conn {
+  socket: WebSocket;
+  roomId: string | null;
+  seat: number | null;
+}
+
+/** How long a disconnected seat is held before it can be reclaimed. */
+const GRACE_MS = 5 * 60 * 1000;
+
+export class Hub {
+  readonly store: Store;
+  private rooms = new Map<string, Room>();
+  private byCode = new Map<string, string>();
+  private conns = new Set<Conn>();
+
+  constructor(store: Store) {
+    this.store = store;
+  }
+
+  async load(): Promise<void> {
+    for (const room of await this.store.loadAll()) {
+      this.index(room);
+    }
+  }
+
+  private index(room: Room): void {
+    this.rooms.set(room.id, room);
+    this.byCode.set(room.code, room.id);
+  }
+
+  private persist(room: Room): void {
+    room.updatedAt = Date.now();
+    this.store.save(room).catch((err) => console.warn("[hub] save failed", err));
+  }
+
+  getRoom(id: string): Room | undefined {
+    return this.rooms.get(id);
+  }
+
+  roomByCode(code: string): Room | undefined {
+    const id = this.byCode.get(code.toUpperCase());
+    return id ? this.rooms.get(id) : undefined;
+  }
+
+  // -------------------------------------------------------------------------
+  // Socket lifecycle
+  // -------------------------------------------------------------------------
+
+  attach(socket: WebSocket): Conn {
+    const conn: Conn = { socket, roomId: null, seat: null };
+    this.conns.add(conn);
+    socket.on("message", (data) => {
+      const text = typeof data === "string" ? data : data.toString();
+      this.handle(conn, text).catch((err) => {
+        console.warn("[hub] message failed", err);
+        this.send(conn, { t: "error", message: "Something went wrong on the server." });
+      });
+    });
+    socket.on("close", () => this.detach(conn));
+    return conn;
+  }
+
+  private detach(conn: Conn): void {
+    this.conns.delete(conn);
+    if (!conn.roomId || conn.seat === null) return;
+    const room = this.rooms.get(conn.roomId);
+    const info = room?.seats[conn.seat];
+    if (!room || !info) return;
+    const stillHere = [...this.conns].some(
+      (c) => c.roomId === room.id && c.seat === conn.seat && c !== conn,
+    );
+    if (stillHere) return;
+    // Keep the seat for the grace period; the reaper decides when to release it.
+    info.connected = false;
+    info.lastSeen = Date.now();
+    (room as Room & { disconnectAt?: number }).disconnectAt ??= Date.now();
+    this.broadcast(room);
+  }
+
+  /** Release seats that have been gone longer than the grace period. */
+  reap(now = Date.now()): void {
+    for (const room of this.rooms.values()) {
+      const r = room as Room & { disconnectAt?: number };
+      const anyDisconnected = room.seats.some((s) => s && !s.connected);
+      if (!anyDisconnected) {
+        delete r.disconnectAt;
+        continue;
+      }
+      const since = r.disconnectAt ?? now;
+      if (now - since < GRACE_MS) continue;
+      if (room.phase === "lobby") {
+        for (const seat of room.seats) {
+          if (seat && !seat.connected) removeSeat(room, seat.seat);
+        }
+        this.broadcast(room);
+        delete r.disconnectAt;
+      } else {
+        // Mid-game seats are kept so the player can return; the table shows
+        // them as offline and play skips them.
+        r.disconnectAt = now;
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Outbound
+  // -------------------------------------------------------------------------
+
+  private send(conn: Conn, msg: ServerMessage): void {
+    if (conn.socket.readyState === 1) conn.socket.send(encode(msg));
+  }
+
+  sendTo(room: Room, seat: number, msg: ServerMessage): void {
+    for (const c of this.conns) {
+      if (c.roomId === room.id && c.seat === seat) this.send(c, msg);
+    }
+  }
+
+  /** Send every connected player of `room` their own view. */
+  broadcast(room: Room): void {
+    for (const c of this.conns) {
+      if (c.roomId !== room.id || c.seat === null) continue;
+      this.send(c, {
+        t: "state",
+        view: buildClientView(room, c.seat),
+        hostSeat: room.hostSeat,
+        inviteCode: room.code,
+      });
+    }
+  }
+
+  private error(conn: Conn, message: string): void {
+    this.send(conn, { t: "error", message });
+  }
+
+  // -------------------------------------------------------------------------
+  // Inbound
+  // -------------------------------------------------------------------------
+
+  async handle(conn: Conn, raw: string): Promise<void> {
+    let msg: ClientMessage;
+    try {
+      msg = JSON.parse(raw) as ClientMessage;
+    } catch {
+      this.error(conn, "Malformed message.");
+      return;
+    }
+
+    switch (msg.t) {
+      case "create-room": {
+        const room = createRoom(msg.maxPlayers === 6 ? 6 : 4);
+        const info = seatPlayer(room, msg.name);
+        if (typeof info === "string") {
+          this.error(conn, info);
+          return;
+        }
+        this.index(room);
+        this.persist(room);
+        this.enter(conn, room, info.seat, info.token);
+        this.broadcast(room);
+        return;
+      }
+
+      case "join-room": {
+        const room = this.roomByCode(msg.code);
+        if (!room) {
+          this.error(conn, "No room with that code.");
+          return;
+        }
+        if (room.phase !== "lobby") {
+          this.error(conn, "That game has already started.");
+          return;
+        }
+        const info = seatPlayer(room, msg.name);
+        if (typeof info === "string") {
+          this.error(conn, info);
+          return;
+        }
+        this.persist(room);
+        this.enter(conn, room, info.seat, info.token);
+        this.broadcast(room);
+        return;
+      }
+
+      case "resume": {
+        const found = this.findByToken(msg.token);
+        if (!found) {
+          this.error(conn, "Your session has expired. Rejoin with the room code.");
+          return;
+        }
+        this.enter(conn, found.room, found.seat, found.info.token);
+        this.broadcast(found.room);
+        return;
+      }
+
+      case "pick-partner": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        const err = proposePairing(ctx.room, ctx.seat, msg.seat);
+        if (err) {
+          this.error(conn, err);
+          return;
+        }
+        this.persist(ctx.room);
+        this.broadcast(ctx.room);
+        return;
+      }
+
+      case "withdraw-pick": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        withdrawPairing(ctx.room, ctx.seat);
+        this.persist(ctx.room);
+        this.broadcast(ctx.room);
+        return;
+      }
+
+      case "auto-pair": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        if (ctx.seat !== ctx.room.hostSeat) {
+          this.error(conn, "Only the host can auto-pair.");
+          return;
+        }
+        autoPair(ctx.room);
+        this.persist(ctx.room);
+        this.broadcast(ctx.room);
+        return;
+      }
+
+      case "start-game": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        if (ctx.seat !== ctx.room.hostSeat) {
+          this.error(conn, "Only the host can start the game.");
+          return;
+        }
+        if (ctx.room.phase !== "lobby") {
+          this.error(conn, "The game has already started.");
+          return;
+        }
+        const teams = buildTeams(ctx.room);
+        if (typeof teams === "string") {
+          this.error(conn, teams);
+          return;
+        }
+        const names = ctx.room.seats.map((s) => s?.name ?? "");
+        if (names.some((n) => n === "")) {
+          this.error(conn, "All seats must be filled before starting.");
+          return;
+        }
+        ctx.room.teams = teams;
+        ctx.room.phase = "playing";
+        ctx.room.game = createGame({ names, teams });
+        this.persist(ctx.room);
+        this.broadcast(ctx.room);
+        await this.turnChanged(ctx.room);
+        return;
+      }
+
+      case "action": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        const game = ctx.room.game;
+        if (!game) {
+          this.error(conn, "The game has not started.");
+          return;
+        }
+        const result = applyAction(game, ctx.seat, msg.action);
+        if (!result.ok || !result.state) {
+          this.error(conn, result.error ?? "Illegal move.");
+          return;
+        }
+        // Carry the pairing-derived seat→team map onto the new game state.
+        result.state.seatTeams = game.seatTeams;
+        ctx.room.game = result.state;
+        this.persist(ctx.room);
+        this.broadcast(ctx.room);
+        await this.turnChanged(ctx.room);
+        return;
+      }
+
+      case "next-round": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        if (ctx.seat !== ctx.room.hostSeat) {
+          this.error(conn, "Only the host can start the next round.");
+          return;
+        }
+        const game = ctx.room.game;
+        if (!game) return;
+        if (game.phase === "roundOver") {
+          ctx.room.game = startNextRound(game);
+          ctx.room.phase = "playing";
+          this.persist(ctx.room);
+          this.broadcast(ctx.room);
+          await this.turnChanged(ctx.room);
+        } else if (game.phase === "gameOver") {
+          ctx.room.phase = "gameOver";
+          this.persist(ctx.room);
+          this.broadcast(ctx.room);
+        }
+        return;
+      }
+
+      case "subscribe": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        const err = addSubscription(
+          ctx.room,
+          ctx.seat,
+          msg.subscription as { endpoint?: string; keys?: { p256dh?: string; auth?: string } },
+        );
+        if (err) {
+          this.error(conn, err);
+          return;
+        }
+        this.persist(ctx.room);
+        this.send(conn, {
+          t: "state",
+          view: buildClientView(ctx.room, ctx.seat),
+          hostSeat: ctx.room.hostSeat,
+          inviteCode: ctx.room.code,
+        });
+        return;
+      }
+
+      case "leave": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        const { room, seat } = ctx;
+        conn.roomId = null;
+        conn.seat = null;
+        removeSubscriptions(room, seat);
+        if (room.phase === "lobby") {
+          removeSeat(room, seat);
+          this.persist(room);
+          this.broadcast(room);
+        } else {
+          // Leaving mid-game forfeits the seat.
+          const player = room.game?.seats[seat];
+          if (player) player.connected = false;
+          removeSubscriptions(room, seat);
+          this.persist(room);
+          this.broadcast(room);
+        }
+        this.send(conn, { t: "left" });
+        return;
+      }
+
+      default:
+        this.error(conn, "Unknown message.");
+    }
+  }
+
+  private findByToken(token: string): { room: Room; seat: number; info: { token: string } } | null {
+    // Tokens are globally unique; search the small set of rooms.
+    for (const room of this.rooms.values()) {
+      const info = findSeatByToken(room, token);
+      if (info) return { room, seat: info.seat, info };
+    }
+    return null;
+  }
+
+  /**
+   * Bind a connection to a seat and send its first view. `token` is the seat's
+   * secret; the client stores it to resume after a refresh.
+   */
+  private enter(conn: Conn, room: Room, seat: number, token: string): void {
+    conn.roomId = room.id;
+    conn.seat = seat;
+    const info = room.seats[seat];
+    if (info) {
+      info.connected = true;
+      info.lastSeen = Date.now();
+    }
+    const r = room as Room & { disconnectAt?: number };
+    if (room.seats.every((s) => !s || s.connected)) delete r.disconnectAt;
+    if (!this.rooms.has(room.id)) this.index(room);
+    this.send(conn, {
+      t: "state",
+      view: buildClientView(room, seat),
+      hostSeat: room.hostSeat,
+      inviteCode: room.code,
+    });
+    this.send(conn, { t: "token", token });
+    this.persist(room);
+  }
+
+  private context(conn: Conn): { room: Room; seat: number } | null {
+    if (!conn.roomId || conn.seat === null) {
+      this.error(conn, "You are not in a room.");
+      return null;
+    }
+    const room = this.rooms.get(conn.roomId);
+    if (!room || !isSeated(room, conn.seat)) {
+      this.error(conn, "Your seat is no longer available. Rejoin with the room code.");
+      return null;
+    }
+    return { room, seat: conn.seat };
+  }
+
+  /** Push "your turn" to the seat whose turn it now is, if any. */
+  async turnChanged(room: Room): Promise<void> {
+    const game = room.game;
+    if (!game || game.phase !== "playing") return;
+    const seat = game.currentSeat;
+    const info = room.seats[seat];
+    if (!info || info.connected) return; // no point pinging an open tab
+    await notifyTurn(room, seat, `${info.name}, it is your turn in room ${room.code}.`, `/game.html?room=${room.code}`);
+  }
+}

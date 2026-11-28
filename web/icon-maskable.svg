@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0b3d2e"/>
+  <g transform="translate(196 196)">
+    <rect x="0" y="0" width="120" height="168" rx="14" fill="#fdfaf3" stroke="#f2b544" stroke-width="7"/>
+    <text x="60" y="112" font-family="Georgia, serif" font-size="84" font-weight="700" text-anchor="middle" fill="#111">K</text>
+    <text x="60" y="152" font-family="Georgia, serif" font-size="44" text-anchor="middle" fill="#c0323a">♥</text>
+  </g>
+</svg>

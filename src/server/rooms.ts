@@ -1,0 +1,196 @@
+// Room lifecycle: creation, invite codes, seating, partner pairing and the
+// transition into a game. All mutations go through these helpers so the
+// server can snapshot state after each change.
+//
+// Partner pairing is a hidden "draft": when the host creates the room each
+// player picks the code (A–D for 4 seats, A–F for 6) of the person they want
+// as partner.
+
+import { randomId } from "../shared/util.ts";
+import type { PairingProposal, Room, SeatInfo } from "../shared/types.ts";
+
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/** Code labels shown in the lobby: A, B, C, D (4 seats) or A–F (6). */
+export function slotLabel(slot: number): string {
+  return String.fromCharCode("A".charCodeAt(0) + slot);
+}
+
+export function makeCode(): string {
+  let code = "";
+  const bytes = new Uint8Array(6);
+  globalThis.crypto.getRandomValues(bytes);
+  for (const b of bytes) code += CODE_ALPHABET[b % CODE_ALPHABET.length];
+  return code;
+}
+
+export function createRoom(maxPlayers: 4 | 6): Room {
+  const now = Date.now();
+  return {
+    id: randomId(),
+    code: makeCode(),
+    hostSeat: 0,
+    seats: Array.from({ length: maxPlayers }, () => null),
+    maxPlayers,
+    phase: "lobby",
+    pairing: [],
+    teams: [],
+    game: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** Seat a player at the next free seat (or a requested one). */
+export function seatPlayer(room: Room, name: string, seat?: number): SeatInfo | string {
+  const trimmed = name.trim().slice(0, 20);
+  if (trimmed.length === 0) return "Please enter a name.";
+  if (room.seats.some((s) => s && s.name.toLowerCase() === trimmed.toLowerCase())) {
+    return "That name is already in this room.";
+  }
+  const free = room.seats.map((s, i) => (s === null ? i : -1)).filter((i) => i >= 0);
+  if (free.length === 0) return "This room is full.";
+  const target = seat !== undefined && room.seats[seat] === null ? seat : free[0]!;
+  const info: SeatInfo = {
+    seat: target,
+    name: trimmed,
+    token: randomId(),
+    joinedAt: Date.now(),
+    connected: true,
+    lastSeen: Date.now(),
+  };
+  room.seats[target] = info;
+  if (room.seats[room.hostSeat] === null) room.hostSeat = target;
+  room.updatedAt = Date.now();
+  return info;
+}
+
+export function removeSeat(room: Room, seat: number): void {
+  room.seats[seat] = null;
+  if (room.hostSeat === seat) {
+    const next = room.seats.findIndex((s) => s !== null);
+    room.hostSeat = next === -1 ? 0 : next;
+  }
+  room.pairing = room.pairing.filter((p) => p.fromSeat !== seat && p.toSeat !== seat);
+  room.updatedAt = Date.now();
+}
+
+export function findSeatByToken(room: Room, token: string): SeatInfo | null {
+  return room.seats.find((s) => s?.token === token) ?? null;
+}
+
+export function isSeated(room: Room, seat: number): boolean {
+  return !!room.seats[seat];
+}
+
+/**
+ * Record this player's partner pick. A proposal only becomes a pair when two
+ * players pick each other (`status: "proposed"` → mutual → `"accepted"`).
+ */
+export function proposePairing(room: Room, fromSeat: number, toSeat: number): string | null {
+  if (fromSeat === toSeat) return "Pick someone else.";
+  if (!room.seats[fromSeat] || !room.seats[toSeat]) return "That slot is empty.";
+  room.pairing = room.pairing.filter((p) => p.fromSeat !== fromSeat);
+  const proposal: PairingProposal = { fromSeat, toSeat, status: "proposed" };
+  room.pairing.push(proposal);
+  resolvePairs(room);
+  room.updatedAt = Date.now();
+  return null;
+}
+
+/** A pick that is returned by both players becomes an accepted pair. */
+function resolvePairs(room: Room): void {
+  for (const p of room.pairing) {
+    const back = room.pairing.find((q) => q.fromSeat === p.toSeat && q.toSeat === p.fromSeat);
+    if (back && p.status === "proposed" && back.status === "proposed") {
+      p.status = "accepted";
+      back.status = "accepted";
+    }
+  }
+  // A mutual pair is final; the other side of it no longer needs its own entry.
+  for (const p of room.pairing) {
+    if (p.status === "accepted") {
+      const back = room.pairing.find((q) => q.fromSeat === p.toSeat && q.toSeat === p.fromSeat);
+      if (back && back !== p) back.status = "accepted";
+    }
+  }
+}
+
+/** Pair two players directly (host action / testing). */
+export function forcePair(room: Room, a: number, b: number): void {
+  room.pairing = room.pairing.filter((p) => p.fromSeat !== a && p.fromSeat !== b);
+  room.pairing.push({ fromSeat: a, toSeat: b, status: "accepted" });
+  room.pairing.push({ fromSeat: b, toSeat: a, status: "accepted" });
+  room.updatedAt = Date.now();
+}
+
+/** Drop this player's own pick (re-draft). */
+export function withdrawPairing(room: Room, seat: number): void {
+  room.pairing = room.pairing.filter((p) => p.fromSeat !== seat);
+  room.updatedAt = Date.now();
+}
+
+/** The accepted partner of a seat, or null. */
+export function partnerOf(room: Room, seat: number): number | null {
+  const p = room.pairing.find((x) => x.fromSeat === seat && x.status === "accepted");
+  return p ? p.toSeat : null;
+}
+
+/** The seat this seat picked, regardless of whether it was returned. */
+export function pickOf(room: Room, seat: number): number | null {
+  return room.pairing.find((p) => p.fromSeat === seat)?.toSeat ?? null;
+}
+
+/**
+ * Hidden draft: randomly assign each player's pick to a recipient so the picks
+ * form a permutation, then resolve it. Useful for "auto-pair" and as the
+ * basis for tests.
+ */
+export function autoPair(room: Room): void {
+  const seats = room.seats.map((s, i) => (s ? i : -1)).filter((i) => i >= 0);
+  const shuffled = seats.slice();
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = shuffled[i]!;
+    shuffled[i] = shuffled[j]!;
+    shuffled[j] = tmp;
+  }
+  room.pairing = shuffled.map((from, i) => ({
+    fromSeat: from,
+    toSeat: shuffled[(i + 1) % shuffled.length]!,
+    status: "proposed" as const,
+  }));
+  resolvePairs(room);
+  // If the random permutation is not an involution, reset to a simple pairing.
+  const allAccepted = seats.every((s) => partnerOf(room, s) !== null);
+  if (!allAccepted || seats.length % 2 !== 0) {
+    room.pairing = [];
+    for (let i = 0; i + 1 < seats.length; i += 2) {
+      forcePair(room, seats[i]!, seats[i + 1]!);
+    }
+  }
+  room.updatedAt = Date.now();
+}
+
+/**
+ * Turn the lobby into teams. Partners are one "team". A team of 2 for a
+ * 4-player game, a team of 2 for a 6-player game (three pairs play against
+ * each other). Any unpaired seat is an error the host must fix.
+ */
+export function buildTeams(room: Room): number[][] | string {
+  const seats = room.seats.map((s, i) => (s ? i : -1)).filter((i) => i >= 0);
+  if (seats.length !== room.maxPlayers) return "All seats must be filled before starting.";
+  const teams: number[][] = [];
+  const seen = new Set<number>();
+  for (const seat of seats) {
+    if (seen.has(seat)) continue;
+    const partner = partnerOf(room, seat);
+    if (partner === null) {
+      return `${room.seats[seat]!.name} has not been paired with anyone.`;
+    }
+    teams.push([seat, partner]);
+    seen.add(seat);
+    seen.add(partner);
+  }
+  return teams;
+}
