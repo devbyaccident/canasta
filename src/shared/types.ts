@@ -29,6 +29,11 @@ export interface GameRules {
   maxMeldSize: number;
   /** Cards in a meld for it to count as a canasta. */
   canastaSize: number;
+  /**
+   * Allow same-suit runs as a meld shape (3-4-5 of one suit) beside same-rank
+   * sets. Off by default, so a room plays sets only unless the host says yes.
+   */
+  runsAllowed?: boolean;
 }
 
 export type Suit = "S" | "H" | "D" | "C";
@@ -56,10 +61,20 @@ export type TurnStage =
   | "mustMeldOrDiscard"
   | "roundEnd";
 
+/** How a meld is built: a same-rank set or a same-suit run. */
+export type MeldShape = "set" | "run";
+
 export interface Meld {
   id: string;
   /** The natural rank of the meld. Aces are the rank; wilds are attached. */
   rank: Rank;
+  /**
+   * A same-rank set or a same-suit run. Older saves have no shape and are
+   * read as sets.
+   */
+  shape?: MeldShape;
+  /** Runs: the lowest card of the run is its rank/suit; wilds fill gaps. */
+  startSuit?: Suit;
   /** Card ids in display order (wilds are ordered after naturals). */
   cards: Card[];
   /** True once the meld holds 7+ cards. */
@@ -165,7 +180,11 @@ export interface GameState {
 export type ClientAction =
   | { type: "draw-stock" }
   | { type: "draw-discard" }
-  | { type: "meld"; meldId: string | null; rank: Rank; cardIds: string[] }
+  /**
+   * Lay cards as a new meld or add to one. `shape` picks a run instead of a
+   * set (`startSuit` is the run's suit); both default to a set.
+   */
+  | { type: "meld"; meldId: string | null; rank: Rank; cardIds: string[]; shape?: MeldShape; startSuit?: Suit }
   | { type: "discard"; cardId: string }
   | { type: "go-out" }
   /**
@@ -286,6 +305,11 @@ export interface GameView {
 export interface MeldView {
   id: string;
   rank: Rank;
+  shape: MeldShape;
+  /** Runs: the lowest natural's suit, for the table label. */
+  startSuit?: Suit;
+  /** Runs: a short "5–9 ♥" label; sets leave this undefined. */
+  runLabel?: string;
   cards: Card[];
   canasta: boolean;
   /** A meld that has closed as a canasta; its wilds can no longer be taken. */

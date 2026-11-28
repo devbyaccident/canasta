@@ -1,9 +1,10 @@
 import { toast, clearToken } from "./net.js";
 import { onState, socket } from "./session.js";
-import { cardEl, cardBack, rankText, describe, sortHand, seatName } from "./cards.js";
+import { cardEl, cardBack, rankText, describe, sortHand, seatName, runLabel, RUN_RANK_ORDER } from "./cards.js";
 import { enablePush, registerServiceWorker } from "./push.js";
 import { applyAction, bestMove, gameFromView, hasLegalMeld } from "../shared/rules/engine.js";
 import { installDrag, installDragStyles } from "./drag.js";
+import { loadPrefs } from "./rules.js";
 
 const params = new URLSearchParams(location.search);
 const roomCode = (params.get("room") || "").toUpperCase();
@@ -18,6 +19,8 @@ const state = {
   selected: new Set(),
   mode: "idle", // idle | new-meld | add-to
   targetMeldId: null,
+  /** "set" or "run" while the new-meld editor is open. */
+  newShape: "set",
   /** Card ids in the player's own preferred order; unknown cards sort in. */
   order: [],
 };
@@ -133,7 +136,6 @@ onState((msg) => {
   if (!seenRules) {
     seenRules = true;
     localStorage.setItem("canasta.seenRules", "1");
-    $("#help").hidden = true;
     toast("Your turn — tap the stock or the pile, meld if you can, then discard.");
   }
 });
@@ -272,6 +274,7 @@ function render() {
       : "Tap the stock to draw.";
     controls.append(help);
   } else if (myTurn && g.stage === "mustMeldOrDiscard") {
+    // A hint, not a rule: only appear for players who asked for it.
     const best = button("Best move");
     best.addEventListener("click", () => {
       const seat = me().seat;
@@ -289,7 +292,7 @@ function render() {
       let g = start;
       let failed = null;
       for (const step of plan) {
-        const res = applyAction(g, seat, { type: "meld", meldId: step.meldId, rank: step.rank, cardIds: step.cardIds });
+        const res = applyAction(g, seat, stepAction(step));
         if (!res.ok) {
           failed = res.error;
           break;
@@ -315,7 +318,7 @@ function render() {
     });
     const newMeld = button("New meld", true);
     newMeld.addEventListener("click", () => beginMeld(null));
-    const add = button("Add to meld");
+    const add = button(runToExtend() ? "Extend run" : "Add to meld");
     add.disabled = selectedNaturals().length === 0;
     add.addEventListener("click", () => beginAddTo());
     const discard = button("Discard");
@@ -326,14 +329,40 @@ function render() {
       send({ type: "discard", cardId: id });
       state.selected.clear();
     });
-    controls.append(best, newMeld, add, discard);
+    controls.append(newMeld, add, discard);
+    if (loadPrefs().bestMove) controls.prepend(best);
     if (state.mode === "new-meld") {
       const head = document.createElement("div");
       head.className = "meld-editor";
-      const rank = guessedRank();
-      head.innerHTML = `<span>Melding ${rank ? `${rankText(rank)}s` : "…"} — ${selectedValue()} points</span>`;
+      const label = document.createElement("span");
+      const shape = state.newShape;
+      if (shape === "run") {
+        const suit = runShapeSuit();
+        label.textContent = suit
+          ? `Melding a run ${runLabel(selectedNaturals())} — ${selectedValue()} points`
+          : `Melding a run — ${selectedValue()} points`;
+      } else {
+        const rank = guessedRank();
+        label.textContent = `Melding ${rank ? `${rankText(rank)}s` : "…"} — ${selectedValue()} points`;
+      }
+      head.append(label);
+      if (game()?.rules?.runsAllowed === true) {
+        const shapes = document.createElement("div");
+        shapes.className = "shape-chips";
+        for (const [key, text] of [["set", "Set"], ["run", "Run"]]) {
+          const chip = button(text);
+          chip.className = shape === key ? "chip on" : "chip";
+          chip.setAttribute("aria-pressed", String(shape === key));
+          chip.addEventListener("click", () => {
+            state.newShape = key;
+            render();
+          });
+          shapes.append(chip);
+        }
+        head.append(shapes);
+      }
       const go = button("Place meld", true);
-      go.disabled = !rank;
+      go.disabled = shape === "run" ? !runShapeSuit() : !guessedRank();
       go.addEventListener("click", confirmMeld);
       const cancel = button("Cancel");
       cancel.addEventListener("click", () => {
@@ -347,7 +376,8 @@ function render() {
       const head = document.createElement("div");
       head.className = "meld-editor";
       const meld = findMeld(state.targetMeldId);
-      head.innerHTML = `<span>Adding to ${meld ? `${rankText(meld.rank)}s` : "meld"}</span>`;
+      const what = !meld ? "meld" : meld.shape === "run" ? `the run ${meld.runLabel ?? ""}` : `${rankText(meld.rank)}s`;
+      head.innerHTML = `<span>Adding to ${what}</span>`;
       const go = button("Add cards", true);
       go.disabled = state.selected.size === 0;
       go.addEventListener("click", confirmAdd);
@@ -420,6 +450,14 @@ function renderRuleFacts(g) {
     if (el) el.textContent = String(value);
   };
   text("#rule-open", r.boardThresholds.join("/"));
+  text("#rule-open-short", r.boardThresholds.join("/"));
+  text("#rule-naturals-short", r.minNaturals);
+  text("#rule-canasta-short", r.canastaSize);
+  text("#rule-clean-short", r.cleanCanasta);
+  text("#rule-closing-short", r.closingCanasta);
+  text("#rule-out-short", r.goingOutBonus);
+  text("#rule-target-short", r.targetScore);
+  text("#rule-red3-short", r.redThreeBonus);
   text("#rule-naturals", r.minNaturals);
   text("#rule-canasta", r.canastaSize);
   text("#rule-clean", r.cleanCanasta);
@@ -428,6 +466,7 @@ function renderRuleFacts(g) {
   text("#rule-out", r.goingOutBonus);
   text("#rule-red3", r.redThreeBonus);
   text("#rule-target", r.targetScore);
+  for (const el of document.querySelectorAll("[data-runs-only]")) el.hidden = r.runsAllowed !== true;
   const double = $("#rule-red3-double");
   if (double) double.hidden = r.redThreeDoubled !== true;
   const lockHint = $("#discard-count");
@@ -488,7 +527,10 @@ function renderMelds(g, mySeat) {
       box.dataset.meldId = meld.id;
       const top = document.createElement("div");
       top.className = "meld-label";
-      top.textContent = `${rankText(meld.rank)}s${meld.locked ? " · canasta 🔒" : ""}`;
+      const isRun = meld.shape === "run";
+      top.textContent = isRun
+        ? `${meld.runLabel ?? runLabel(meld.cards)}${meld.locked ? " · canasta 🔒" : ""}`
+        : `${rankText(meld.rank)}s${meld.locked ? " · canasta 🔒" : ""}`;
       const cards = document.createElement("div");
       cards.className = "meld-cards";
       const hand = state.hand;
@@ -497,7 +539,7 @@ function renderMelds(g, mySeat) {
         const wild = card.rank === "2" || card.rank === "JOKER";
         // A wild you could swap for is tappable, so taking one does not need
         // the player to guess the rule.
-        const swapCard = wild && !meld.locked && myTurnNow ? hand.find((h) => h.rank === meld.rank) : null;
+        const swapCard = wild && !meld.locked && myTurnNow ? swapFor(meld, card) : null;
         if (swapCard) {
           el.classList.add("takeable");
           el.setAttribute("aria-label", `Take ${describe(card)}, swapping in your ${describe(swapCard)}`);
@@ -517,7 +559,11 @@ function renderMelds(g, mySeat) {
           state.mode = "add-to";
           state.selected.clear();
           render();
-          toast(`Tap the ${rankText(meld.rank)}s in your hand, then "Add cards".`);
+          toast(
+            isRun
+              ? `Tap cards that sit at either end of ${meld.runLabel ?? "this run"}, then "Add cards".`
+              : `Tap the ${rankText(meld.rank)}s in your hand, then "Add cards".`,
+          );
         });
       }
       row.append(box);
@@ -530,7 +576,38 @@ function renderMelds(g, mySeat) {
 function meldSummary(g, teamIndex) {
   const melds = g.melds[teamIndex] ?? [];
   if (melds.length === 0) return "no melds";
-  return melds.map((m) => `${rankText(m.rank)}×${m.cards.length}${m.canasta ? "★" : ""}`).join(" ");
+  return melds
+    .map((m) =>
+      m.shape === "run"
+        ? `${m.runLabel ?? runLabel(m.cards)}×${m.cards.length}${m.canasta ? "★" : ""}`
+        : `${rankText(m.rank)}×${m.cards.length}${m.canasta ? "★" : ""}`,
+    )
+    .join(" ");
+}
+
+/**
+ * The hand card that could take this wild: a same-rank natural for a set, a
+ * card of the rank the wild fills for a run.
+ */
+function swapFor(meld, wild) {
+  const hand = me()?.hand ?? [];
+  if (meld.shape !== "run") return hand.find((h) => h.rank === meld.rank && h.rank !== "2" && h.rank !== "JOKER") ?? null;
+  const ordered = meld.cards;
+  const at = ordered.findIndex((c) => c.id === wild.id);
+  const before = [...ordered.slice(0, at)].reverse().find((c) => c.rank !== "2" && c.rank !== "JOKER");
+  const after = ordered.slice(at + 1).find((c) => c.rank !== "2" && c.rank !== "JOKER");
+  if (!before || !after) return null;
+  const rank = RUN_RANK_ORDER[runIndex(before.rank) + 1];
+  if (rank !== RUN_RANK_ORDER[runIndex(after.rank) - 1]) return null;
+  return hand.find((h) => h.rank === rank && h.suit === (meld.startSuit ?? after.suit)) ?? null;
+}
+
+/** The run on the table the current selection would extend, if any. */
+function runToExtend() {
+  const g = game();
+  const my = me();
+  if (!g || !my) return null;
+  return (g.melds[g.seatTeams[my.seat]] ?? []).find((m) => m.shape === "run" && canExtendRun(m)) ?? null;
 }
 
 /** A meld card: the full face at ~30 px so rank and suit stay readable. */
@@ -565,9 +642,10 @@ function closeConfirm() {
 }
 
 function askTakeWild(meld, wild, swapCard) {
+  const where = meld.shape === "run" ? `the ${meld.runLabel ?? "run"}` : `the ${rankText(meld.rank)}s`;
   askConfirm({
     title: "Take this wild?",
-    text: `Swap your ${describe(swapCard)} for the ${describe(wild)} in the ${rankText(meld.rank)}s.`,
+    text: `Swap your ${describe(swapCard)} for the ${describe(wild)} in ${where}.`,
     cards: [swapCard, wild],
     ok: "Take it",
     open: () => {
@@ -600,7 +678,12 @@ function openBestMove(start, seat, plan, discardId) {
     const canasta = target >= size ? " — makes a canasta" : "";
     const wilds = meldCards.filter((c) => c.rank === "2" || c.rank === "JOKER").length;
     const shape = wilds ? ` — ${meldCards.length - wilds} natural + ${wilds} wild` : "";
-    lines.push(`${step.meldId ? "Add" : "New"}: ${step.rank}s ${meldCards.map((c) => describe(c)).join(", ")} (${value} pts${canasta}${shape})`);
+    const prefix = step.shape === "run"
+      ? `New run ${runLabel(meldCards)}: `
+      : step.meldId
+        ? `Add to ${step.rank}s: `
+        : `New ${step.rank}s: `;
+    lines.push(`${prefix}${meldCards.map((c) => describe(c)).join(", ")} (${value} pts${canasta}${shape})`);
   }
   let discardCard = null;
   if (discardId) {
@@ -619,11 +702,18 @@ function openBestMove(start, seat, plan, discardId) {
     cards,
     ok: "Play it",
     open: () => {
-      for (const step of plan) send({ type: "meld", meldId: step.meldId, rank: step.rank, cardIds: step.cardIds });
+      for (const step of plan) send(stepAction(step));
       if (discardId) send({ type: "discard", cardId: discardId });
       state.selected.clear();
     },
   });
+}
+
+/** Translate one best-move plan step into the action a player would send. */
+function stepAction(step) {
+  return step.shape === "run"
+    ? { type: "meld", meldId: null, rank: step.rank, cardIds: step.cardIds, shape: "run", startSuit: step.startSuit }
+    : { type: "meld", meldId: step.meldId, rank: step.rank, cardIds: step.cardIds };
 }
 
 /** Card points, mirroring src/shared/cards.ts (the hand is the player's own). */
@@ -695,13 +785,19 @@ installDrag($("#hand"), {
   },
   targets: [
     {
-      // A meld: drop naturals of its rank into it (the server decides legality).
+      // A meld: drop a natural of its rank (a set) or a card at either end (a
+      // run). The server decides legality; the checks here only catch a clear
+      // mismatch so the player gets a plain-English reason.
       selectors: ["#melds .meld.addable"],
       accepts: (card) => card.rank !== "2" && card.rank !== "JOKER" && card.rank !== "3",
       onDrop: (card, el) => {
         const meld = game()?.melds.flat().find((m) => m.id === el.dataset.meldId);
         if (!meld) return;
-        if (card.rank !== meld.rank) {
+        if (meld.shape === "run" && !canExtendRunWith(meld, card)) {
+          toast(`That card does not sit at either end of ${meld.runLabel ?? "the run"}.`);
+          return;
+        }
+        if (meld.shape !== "run" && card.rank !== meld.rank) {
           toast(`That meld is ${rankText(meld.rank)}s.`);
           return;
         }
@@ -821,15 +917,33 @@ $("#discard").addEventListener("click", () => {
   send({ type: "draw-discard" });
 });
 $("#next-round").addEventListener("click", () => net.send({ t: "next-round" }));
-$("#help-open").addEventListener("click", () => {
-  $("#help").hidden = false;
+// Two sheets: a short "how a turn works" and the full rules with scoring.
+// Both open from the table bar and link to each other.
+const showSheet = (id, open) => {
+  const el = $(id);
+  if (el) el.hidden = !open;
+};
+$("#rules-open").addEventListener("click", () => showSheet("#rules", true));
+$("#rules-close").addEventListener("click", () => showSheet("#rules", false));
+$("#rules-more").addEventListener("click", () => {
+  showSheet("#rules", false);
+  showSheet("#help", true);
 });
-$("#help-close").addEventListener("click", () => {
-  $("#help").hidden = true;
+$("#help-open").addEventListener("click", () => showSheet("#help", true));
+$("#help-close").addEventListener("click", () => showSheet("#help", false));
+$("#help-short").addEventListener("click", () => {
+  showSheet("#help", false);
+  showSheet("#rules", true);
 });
-// Show the rules once per player, the first time they see a table.
+for (const id of ["#rules", "#help"]) {
+  $(id).addEventListener("click", (e) => {
+    if (e.target.id === id) showSheet(id, false);
+  });
+}
+// Show the quick rules once per player, the first time they see a table; the
+// full sheet is one tap away (or the ? button) from then on.
 let seenRules = !!localStorage.getItem("canasta.seenRules");
-$("#help").hidden = seenRules;
+showSheet("#rules", !seenRules);
 // Someone may jump a player straight to the table without resuming in the lobby.
 if (!localStorage.getItem("canasta.token")) {
   location.replace("/");
@@ -900,19 +1014,61 @@ function canDiscard() {
 function beginMeld() {
   state.mode = "new-meld";
   state.targetMeldId = null;
+  state.newShape = "set";
   render();
+}
+
+/** Rank order used to lay selected cards as a run (ace low, no wrap to the ace). */
+const runIndex = (rank) => RUN_RANK_ORDER.indexOf(rank);
+
+/**
+ * The suit a run would be laid in, or null when the selection is not one
+ * suit. Wilds are left out: they fill whatever gap the naturals leave.
+ */
+function runShapeSuit() {
+  const naturals = selectedNaturals();
+  if (naturals.length === 0) return null;
+  const suit = naturals[0].suit;
+  if (naturals.some((c) => c.suit !== suit)) return null;
+  if (naturals.some((c) => c.rank === "3")) return null;
+  return suit;
+}
+
+/** Cards in run order, wilds where they fill the gaps. */
+function selectedRun() {
+  const naturals = selectedNaturals().sort((a, b) => runIndex(a.rank) - runIndex(b.rank));
+  const wilds = selectedCards().filter((c) => c.rank === "2" || c.rank === "JOKER").sort((a, b) => (a.rank === "2" ? -1 : 1) - (b.rank === "2" ? -1 : 1));
+  const out = [];
+  for (let i = 0; i < naturals.length; i++) {
+    out.push(naturals[i]);
+    const next = naturals[i + 1];
+    if (!next) continue;
+    // A gap of one rank takes a wild; a bigger gap is not a run.
+    const gap = runIndex(next.rank) - runIndex(naturals[i].rank);
+    if (gap === 2 && wilds.length) out.push(wilds.shift());
+  }
+  return { cards: out, wildsLeft: wilds };
 }
 
 function beginAddTo() {
   const g = game();
   if (!g) return;
+  const teamIndex = g.seatTeams[me().seat];
+  const melds = g.melds[teamIndex] ?? [];
+  // A run is the only meld worth extending when the selection fits one end.
+  const runMeld = melds.find((m) => m.shape === "run" && canExtendRun(m));
+  if (runMeld) {
+    state.targetMeldId = runMeld.id;
+    state.mode = "add-to";
+    render();
+    return;
+  }
   const rank = guessedRank();
   if (!rank) {
     toast("Select the matching cards in your hand first.");
     return;
   }
-  const teamIndex = g.seatTeams[me().seat];
-  const meld = g.melds[teamIndex].find((m) => m.rank === rank);
+  const meld = melds.find((m) => m.shape !== "run" && m.rank === rank);
   if (!meld) {
     toast(`You have no ${rankText(rank)} meld on the table.`);
     return;
@@ -923,6 +1079,36 @@ function beginAddTo() {
 }
 
 function confirmMeld() {
+  if (state.newShape === "run") {
+    const suit = runShapeSuit();
+    if (!suit) {
+      toast("A run is one suit — select three or more cards of one suit.");
+      return;
+    }
+    const { cards, wildsLeft } = selectedRun();
+    if (cards.length < 3) {
+      toast("Select at least three cards for a run.");
+      return;
+    }
+    if (wildsLeft.length) {
+      toast("Those wilds do not slot into the run.");
+      return;
+    }
+    const low = cards.find((c) => c.rank !== "2" && c.rank !== "JOKER");
+    if (!low) return;
+    send({
+      type: "meld",
+      meldId: null,
+      rank: low.rank,
+      cardIds: cards.map((c) => c.id),
+      shape: "run",
+      startSuit: suit,
+    });
+    state.selected.clear();
+    state.mode = "idle";
+    state.newShape = "set";
+    return;
+  }
   const rank = guessedRank();
   if (!rank) return;
   if (rank === "3") {
@@ -934,10 +1120,31 @@ function confirmMeld() {
   state.mode = "idle";
 }
 
+/** True when every selected natural sits directly below or above the run. */
+function canExtendRun(meld) {
+  const naturals = selectedNaturals();
+  return naturals.length > 0 && naturals.every((c) => canExtendRunWith(meld, c));
+}
+
+function canExtendRunWith(meld, card) {
+  if (card.rank === "2" || card.rank === "JOKER" || card.rank === "3") return false;
+  const idx = meld.cards.filter((c) => c.rank !== "2" && c.rank !== "JOKER").map((c) => runIndex(c.rank));
+  const low = Math.min(...idx);
+  const high = Math.max(...idx);
+  const suit = meld.startSuit ?? meld.cards.find((c) => c.rank !== "2" && c.rank !== "JOKER")?.suit;
+  return card.suit === suit && (runIndex(card.rank) === low - 1 || runIndex(card.rank) === high + 1);
+}
+
 function confirmAdd() {
   const meld = findMeld(state.targetMeldId);
   if (!meld) return;
-  send({ type: "meld", meldId: meld.id, rank: meld.rank, cardIds: [...state.selected] });
+  // Both ends may go in one message; the server checks each card against the
+  // run's final span, so the order here only has to be stable.
+  const cards = [...state.selected]
+    .map((id) => me().hand.find((c) => c.id === id))
+    .filter(Boolean)
+    .sort((a, b) => runIndex(a.rank) - runIndex(b.rank));
+  send({ type: "meld", meldId: meld.id, rank: meld.rank, cardIds: cards.map((c) => c.id) });
   state.selected.clear();
   state.mode = "idle";
   state.targetMeldId = null;

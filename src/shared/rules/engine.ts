@@ -28,7 +28,9 @@ import type {
   Meld,
   PlayerState,
   Rank,
+  MeldShape,
   RoundScoreLine,
+  Suit,
   TeamState,
 } from "../types.ts";
 import { clone, randomId } from "../util.ts";
@@ -38,6 +40,12 @@ import {
   boardThreshold,
   canastaTarget,
   isCanasta,
+  isRunShape,
+  runBounds,
+  runRankIndex,
+  RUN_RANKS,
+  runSpan,
+  sortRun,
   validateAddToMeld,
   validateMeldShape,
   validateOpeningMeld,
@@ -244,10 +252,25 @@ export function canUseTopCard(game: GameState, seat: number, top: Card): boolean
   if (isWild(top)) return true;
   if (top.rank === "3") return false;
   const team = game.teams[game.seatTeams[seat] ?? 0]!;
-  if (team.melds.some((m) => m.rank === top.rank)) return true;
+  if (team.melds.some((m) => !isRunShape(m.shape) && m.rank === top.rank)) return true;
+  if (extendsAnyRun(team, top)) return true;
   const player = game.seats[seat];
   if (!player) return false;
   return countRank(player.hand, top.rank) >= game.rules.minNaturals;
+}
+
+/** True if `card` would sit directly below or above one of the team's runs. */
+function extendsAnyRun(team: TeamState, card: Card): boolean {
+  if (isWild(card) || card.rank === "3" || runRankIndex(card.rank) < 0) return false;
+  return team.melds.some((m) => {
+    if (!isRunShape(m.shape)) return false;
+    const bound = runBounds(m.cards);
+    if (!bound) return false;
+    const i = runRankIndex(card.rank);
+    if (i !== runRankIndex(bound.low) - 1 && i !== runRankIndex(bound.high) + 1) return false;
+    const suit = m.startSuit ?? m.cards.find((c) => !isWild(c))?.suit;
+    return card.suit === suit;
+  });
 }
 
 /** Natural cards of `rank` plus the wilds available to pair with them. */
@@ -304,7 +327,10 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
     case "draw-discard":
       return drawDiscard(game, seat);
     case "meld":
-      return placeMeld(game, seat, action.meldId, action.rank, action.cardIds);
+      return placeMeld(game, seat, action.meldId, action.rank, action.cardIds, {
+        shape: action.shape,
+        startSuit: action.startSuit,
+      });
     case "discard":
       return doDiscard(game, seat, action.cardId);
     case "go-out":
@@ -378,10 +404,16 @@ function placeMeld(
   meldId: string | null,
   rank: Rank,
   cardIds: string[],
+  form: { shape?: MeldShape; startSuit?: Suit } = {},
 ): string | null {
   if (game.stage !== "mustMeldOrDiscard") return "Draw a card first.";
   if (cardIds.length === 0) return "Select at least one card.";
-  if (rank === "3" || rank === "JOKER") return "Threes and jokers cannot form a meld.";
+  // A run's rank is its lowest card, which may be a 3; the shape rules then
+  // decide whether threes are allowed at all.
+  if (form.shape !== "run" && meldId === null && (rank === "3" || rank === "JOKER")) {
+    return "Threes and jokers cannot form a meld.";
+  }
+  if (rank === "JOKER") return "Threes and jokers cannot form a meld.";
   const player = game.seats[seat]!;
   const team = teamOf(game, seat);
 
@@ -392,20 +424,37 @@ function placeMeld(
     seen.add(id);
     const c = player.hand.find((h) => h.id === id);
     if (!c) return "That card is not in your hand.";
-    if (!isWild(c) && c.rank !== rank) return `A ${rank} meld can only contain ${rank}s.`;
     cards.push(c);
   }
   if (!cards.some((c) => !isWild(c))) return "A meld needs at least one natural card.";
   if (cards.some(isJoker) && cards.length === 1) return "Jokers are wild.";
   const existingMeld = meldId === null ? null : team.melds.find((m) => m.id === meldId);
+  // Adding to an existing meld keeps its shape whatever the client labels it;
+  // a new meld is whatever shape the client asked for.
+  const shape: MeldShape = existingMeld
+    ? isRunShape(existingMeld.shape) ? "run" : "set"
+    : form.shape === "run" ? "run" : "set";
   if (meldId === null) {
-    const already = team.melds.some((m) => m.rank === rank);
-    if (already) return `Your team already has a ${rank} meld; add to it instead.`;
-    const shapeErr = validateMeldShape(game.rules, rank, cards);
+    if (shape === "set") {
+      if (cards.some((c) => !isWild(c) && c.rank !== rank)) return `A ${rank} meld can only contain ${rank}s.`;
+      const already = team.melds.some((m) => !isRunShape(m.shape) && m.rank === rank);
+      if (already) return `Your team already has a ${rank} meld; add to it instead.`;
+    } else {
+      const naturals = cards.filter((c) => !isWild(c));
+      if (form.startSuit && naturals.some((c) => c.suit !== form.startSuit)) {
+        return "A run is all one suit.";
+      }
+      const already = team.melds.some(
+        (m) => isRunShape(m.shape) && runKey(m.cards) === runKey(cards),
+      );
+      if (already) return "Your team already has that run on the table.";
+    }
+    const shapeErr = validateMeldShape(game.rules, rank, cards, shape === "run" ? { startSuit: form.startSuit } : undefined);
     if (shapeErr) return shapeErr;
   } else {
     if (!existingMeld) return "That meld is not on your team's table.";
-    if (existingMeld.rank !== rank) return `That meld is ${existingMeld.rank}s.`;
+    if (existingMeld.locked) return "That canasta is closed.";
+    if (!isRunShape(existingMeld.shape) && existingMeld.rank !== rank) return `That meld is ${existingMeld.rank}s.`;
     const addErr = validateAddToMeld(game.rules, existingMeld, cards);
     if (addErr) return addErr;
   }
@@ -413,27 +462,35 @@ function placeMeld(
   // Every check below inspects the table as it would be *after* this move, so
   // stage the cards first and roll everything back on refusal.
   const previousMeldValue = team.meldValue;
+  const previousOnBoard = team.onBoard;
   const previousCards = existingMeld ? existingMeld.cards : null;
   if (meldId === null) {
-    team.melds.push({
+    const startSuit = shape === "run" ? (form.startSuit ?? (cards.find((c) => !isWild(c))!.suit as Suit)) : undefined;
+    const staged = {
       id: randomId(),
       rank,
-      cards: sortMeld(cards),
-      canasta: isCanasta(game.rules, { cards }),
-      locked: isCanasta(game.rules, { cards }),
+      shape,
+      ...(startSuit ? { startSuit } : {}),
+      cards: shape === "run" ? sortRun(cards) : sortMeld(cards),
+      canasta: isCanasta(game.rules, { cards, shape }),
+      locked: isCanasta(game.rules, { cards, shape }),
       closed: true,
-    });
+    };
+    team.melds.push(staged);
   } else {
-    existingMeld!.cards = sortMeld([...existingMeld!.cards, ...cards]);
-    existingMeld!.canasta = existingMeld!.cards.length >= canastaTarget(game.rules, existingMeld!.rank);
-    if (existingMeld!.canasta) existingMeld!.locked = true;
+    const meld = existingMeld!;
+    meld.cards = isRunShape(meld.shape)
+      ? sortRun([...meld.cards, ...cards])
+      : sortMeld([...meld.cards, ...cards]);
+    meld.canasta = isCanasta(game.rules, meld);
+    if (meld.canasta) meld.locked = true;
   }
   team.meldValue = meldPoints(team.melds);
   const rollback = (): string => {
     if (meldId === null) team.melds.pop();
     else if (existingMeld) {
       existingMeld.cards = previousCards!;
-      existingMeld.canasta = previousCards!.length >= canastaTarget(game.rules, existingMeld.rank);
+      existingMeld.canasta = isCanasta(game.rules, existingMeld);
     }
     team.meldValue = previousMeldValue;
     return "";
@@ -454,15 +511,29 @@ function placeMeld(
     player.hand = player.hand.filter((h) => h.id !== c.id);
   }
   game.meldedThisTurn = true;
-  game.lastAction = `Seat ${seat + 1} melded ${cards.length} card${cards.length === 1 ? "" : "s"} into ${rank}s.`;
+  game.lastAction =
+    shape === "run"
+      ? `Seat ${seat + 1} melded ${cards.length} card${cards.length === 1 ? "" : "s"} into a run.`
+      : `Seat ${seat + 1} melded ${cards.length} card${cards.length === 1 ? "" : "s"} into ${rank}s.`;
 
-  // Melding your last card goes out — but only if the team already has (or
-  // this meld just made) a canasta; otherwise you would have nothing to discard.
-  if (player.hand.filter((h) => !isRedThree(h)).length === 0) {
+  // Laying the last card goes out — but only if the team has (or this meld
+  // just made) a canasta; otherwise there would be nothing to discard, and the
+  // player would have to be left stuck holding no cards at all. Undo the whole
+  // meld and let the player discard instead.
+  if (player.hand.length === 0) {
+    const hasCanasta = team.melds.some((m) => m.canasta);
+    if (!hasCanasta) {
+      rollback();
+      for (const c of cards) player.hand.push(c);
+      team.onBoard = previousOnBoard;
+      player.hand = sortHand(player.hand);
+      return "Your team needs at least one canasta of 7 cards to go out.";
+    }
     const outErr = goOut(game, seat);
     if (outErr !== null) {
       rollback();
       for (const c of cards) player.hand.push(c);
+      player.hand = sortHand(player.hand);
       return outErr;
     }
   }
@@ -473,6 +544,12 @@ function sortMeld(cards: Card[]): Card[] {
   const naturals = cards.filter((c) => !isWild(c)).sort(compareCards);
   const wilds = cards.filter(isWild).sort(compareCards);
   return [...naturals, ...wilds];
+}
+
+/** A run's identity: its suit and ranks, so two copies are not "the same run". */
+function runKey(cards: Card[]): string {
+  const span = runSpan(cards);
+  return span ? `${cards.find((c) => !isWild(c))?.suit}:${span.low}-${span.high}` : "";
 }
 
 /**
@@ -519,6 +596,105 @@ export function gameFromView(view: GameView, hand: Card[], seat: number): GameSt
   } as unknown as GameState;
 }
 
+/**
+ * Wild swaps this seat could make right now: each unlocked meld with a wild,
+ * and the card that pays for it (the meld's rank, or a run's hole). The engine
+ * still decides whether each swap is legal.
+ */
+export function wildSwaps(game: GameState, seat: number): Array<{ meldId: string; wildId: string; cardId: string }> {
+  const player = game.seats[seat];
+  if (!player) return [];
+  const out: Array<{ meldId: string; wildId: string; cardId: string }> = [];
+  for (const team of game.teams) {
+    for (const meld of team.melds) {
+      if (meld.canasta || meld.locked) continue;
+      const run = isRunShape(meld.shape);
+      const span = run ? runSpan(meld.cards) : null;
+      const wilds = meld.cards.filter(isWild);
+      const suit = meld.startSuit ?? meld.cards.find((c) => !isWild(c))?.suit;
+      wilds.forEach((wild, i) => {
+        const owed: Rank | undefined = run ? span?.wildRanks[i] : meld.rank;
+        if (!owed) return;
+        const pay = player.hand.find(
+          (h) => !isWild(h) && h.rank === owed && (!run || h.suit === suit),
+        );
+        if (!pay) return;
+        const probe = applyAction(structuredClone(game), seat, {
+          type: "take-wild", meldId: meld.id, wildId: wild.id, cardId: pay.id,
+        });
+        if (probe.ok) out.push({ meldId: meld.id, wildId: wild.id, cardId: pay.id });
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Runs the hand could lay: for each suit, the longest stretch of consecutive
+ * ranks, offered as its whole prefix and then shorter ones. A wild in hand is
+ * only worthwhile when it fills a gap, so it is tried once per skipped rank.
+ */
+export function runCandidates(
+  game: GameState,
+  naturals: Card[],
+  wildPool: Card[] = [],
+): Array<{ rank: Rank; meldId: string | null; cards: Card[]; score: number; shape: MeldShape; startSuit: Suit }> {
+  const out: Array<{ rank: Rank; meldId: string | null; cards: Card[]; score: number; shape: MeldShape; startSuit: Suit }> = [];
+  const wilds = wildPool.slice().sort(compareCards);
+  for (const suit of ["S", "H", "D", "C"] as Suit[]) {
+    const byRank = new Map<number, Card>();
+    for (const card of naturals) {
+      if (card.suit !== suit) continue;
+      const i = runRankIndex(card.rank);
+      if (i < 0) continue;
+      if (!byRank.has(i)) byRank.set(i, card);
+    }
+    const idx = [...byRank.keys()].sort((a, b) => a - b);
+    if (idx.length < 3) continue;
+    // Every maximal stretch: a missing rank ends a run unless a wild fills it.
+    let start = 0;
+    while (start < idx.length) {
+      let end = start;
+      while (end + 1 < idx.length && idx[end + 1]! - idx[end]! <= 2) end++;
+      const span = idx.slice(start, end + 1);
+      const gaps = span.length ? span[span.length - 1]! - span[0]! + 1 - span.length : 0;
+      if (gaps <= wilds.length) {
+        for (let n = span.length; n >= 3; n--) {
+          const ranks = span.slice(0, n);
+          const gapRanks: number[] = [];
+          for (let i = ranks[0]!; i <= ranks[ranks.length - 1]!; i++) {
+            if (!ranks.includes(i)) gapRanks.push(i);
+          }
+          if (gapRanks.length > wilds.length) break;
+          const cards = [...ranks.map((i) => byRank.get(i)!), ...wilds.slice(0, gapRanks.length)];
+          if (cards.length > game.rules.maxMeldSize) continue;
+          const score = cards.reduce((a, c) => a + cardValue(c), 0);
+          out.push({
+            rank: RUN_RANKS[ranks[0]!]!,
+            meldId: null,
+            cards,
+            score,
+            shape: "run",
+            startSuit: suit,
+          });
+        }
+      }
+      start = end + 1;
+    }
+  }
+  return out;
+}
+
+/** One meld laid by a plan: a new meld (meldId null) or cards added to one. */
+export interface MeldStep {
+  rank: Rank;
+  meldId: string | null;
+  cardIds: string[];
+  /** "run" lays a new run (meldId null only); sets leave it undefined. */
+  shape?: MeldShape;
+  startSuit?: Suit;
+}
+
 export function bestMove(
   game: GameState,
   seat: number,
@@ -529,7 +705,7 @@ export function bestMove(
       cardIds: string[];
       meldId: string | null;
       /** Every meld to lay this turn, in order (the first entry is `rank`/`meldId`/`cardIds`). */
-      plan?: Array<{ rank: Rank; meldId: string | null; cardIds: string[] }>;
+      plan?: MeldStep[];
     }
   | { kind: "discard"; cardId: string }
   | null {
@@ -558,8 +734,13 @@ export function bestMove(
   // and the same with one or two wilds. The opening total decides which is
   // enough; the engine rejects the rest when the plan is replayed. Cheaper
   // wilds (2s before jokers) are tried first.
-  const candidates: Array<{ rank: Rank; meldId: string | null; cards: Card[]; score: number }> = [];
+  const candidates: Array<{ rank: Rank; meldId: string | null; cards: Card[]; score: number; shape?: MeldShape; startSuit?: Suit }> = [];
+  // Only the first meld of a turn may open the team's table, and only a turn
+  // that has not melded yet may meld at all (the discard rule enforces this,
+  // so proposing a meld afterwards would be refused).
+  const canMeldNow = !game.meldedThisTurn;
   const addRank = (rank: Rank, cards: Card[], meldId: string | null, wilds: Card[]): void => {
+    if (!canMeldNow) return;
     const wildCount = wilds.length;
     for (let n = cards.length; n >= Math.max(game.rules.minNaturals, wildCount + 1); n--) {
       const trial = [...cards.slice(0, n), ...wilds];
@@ -568,23 +749,43 @@ export function bestMove(
   };
   for (const rank of new Set(naturals.map((c) => c.rank))) {
     const cards = naturals.filter((c) => c.rank === rank);
-    const existing = team.melds.find((m) => m.rank === rank);
+    // Adding to a closed meld is refused, so never propose it.
+    const existing = team.melds.find((m) => !isRunShape(m.shape) && m.rank === rank && !m.locked);
     if (existing) {
-      // All of the rank at once: one step instead of a permutation of every
-      // subset, which blew the search up. Wilds stay off existing melds.
-      candidates.push({ rank, meldId: existing.id, cards, score: cards.reduce((a, c) => a + cardValue(c), 0) });
+      // One card per step: the same card can only be laid once, so the search
+      // walks the rank's cards one at a time (and can mix sets and runs).
+      for (const card of cards) {
+        candidates.push({ rank, meldId: existing.id, cards: [card], score: cardValue(card) });
+      }
       continue;
     }
     for (const wilds of wildOrders) {
       for (let w = 0; w <= Math.min(2, wilds.length); w++) addRank(rank, cards, null, wilds.slice(0, w));
     }
   }
+  if (game.rules.runsAllowed === true && canMeldNow) {
+    candidates.push(...runCandidates(game, naturals, wildPool));
+    // Runs already on the table grow a card at either end.
+    for (const meld of team.melds) {
+      if (!isRunShape(meld.shape) || meld.locked || meld.canasta) continue;
+      const bounds = runBounds(meld.cards);
+      if (!bounds) continue;
+      const suit = meld.startSuit ?? meld.cards.find((c) => !isWild(c))?.suit;
+      const below = RUN_RANKS[runRankIndex(bounds.low) - 1];
+      const above = RUN_RANKS[runRankIndex(bounds.high) + 1];
+      for (const card of naturals) {
+        if (card.suit !== suit || (card.rank !== below && card.rank !== above)) continue;
+        candidates.push({ rank: meld.rank, meldId: meld.id, cards: [card], score: cardValue(card) });
+      }
+    }
+  }
   candidates.sort((a, b) => b.score - a.score);
-  // The same rank/wild set can be reached by several candidate shapes; probe
-  // each distinct card set once.
+  // The same cards can be reached by several candidates; probe each distinct
+  // move once. The shape stays in the key: the same cards can be a set or a
+  // run, and only the run may be legal (e.g. 5 5 6 6 8 + 2).
   const seen = new Set<string>();
   const unique = candidates.filter((c) => {
-    const key = `${c.meldId ?? ""}|${c.cards.map((x) => x.id).join(",")}`;
+    const key = `${c.meldId ?? ""}|${c.shape ?? "set"}|${c.startSuit ?? ""}|${c.cards.map((x) => x.id).join(",")}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -595,10 +796,14 @@ export function bestMove(
   // rather than one: the scenario is played out on copies, never on `game`.
   // The plan is scored as the total points the hand ends up holding, so a
   // canasta (which normally ends the round) wins over a partial meld.
-  let best: Array<{ rank: Rank; meldId: string | null; cardIds: string[] }> = [];
+  let best: MeldStep[] = [];
   let bestScore = -1;
   const play = (state: GameState, from: number, plan: typeof best): void => {
     if (plan.length > 0) {
+      // Scoring reads the cards from the starting hand. Plan steps must all
+      // use cards that hand still holds: a second add to the same meld would
+      // otherwise crash here and take the server down mid-turn.
+      if (plan.some((step) => step.cardIds.some((id) => !player.hand.some((c) => c.id === id)))) return;
       const score = plan.reduce((a, step) => {
         const cards = step.cardIds.map((id) => game.seats[seat]!.hand.find((c) => c.id === id)!);
         return a + cards.reduce((x, c) => x + cardValue(c), 0) + (state.phase !== "playing" ? 1000 : 0);
@@ -612,12 +817,40 @@ export function bestMove(
     for (let i = from; i < unique.length; i++) {
       const cand = unique[i]!;
       const ids = cand.cards.map((c) => c.id);
-      const res = applyAction(state, seat, { type: "meld", meldId: cand.meldId, rank: cand.rank, cardIds: ids });
+      // Each card can be laid once in a turn: never reuse a card an earlier
+      // step of this plan already played.
+      if (ids.some((id) => plan.some((step) => step.cardIds.includes(id)))) continue;
+      const stepAction: ClientAction = cand.shape === "run"
+        ? { type: "meld", meldId: null, rank: cand.rank, cardIds: ids, shape: "run", startSuit: cand.startSuit }
+        : { type: "meld", meldId: cand.meldId, rank: cand.rank, cardIds: ids };
+      const res = applyAction(state, seat, stepAction);
       if (!res.ok || !res.state) continue;
-      play(res.state, i + 1, [...plan, { rank: cand.rank, meldId: cand.meldId, cardIds: ids }]);
+      const step: MeldStep = { rank: cand.rank, meldId: cand.meldId, cardIds: ids };
+      if (cand.shape === "run") {
+        step.shape = "run";
+        step.startSuit = cand.startSuit;
+      }
+      // A melded turn only discards from here on (the rules refuse any more
+      // melds), so a plan never extends past its first meld's turn.
+      if (res.state.meldedThisTurn) {
+        const melded = [...plan, step];
+        const score = melded.reduce((a, s) => a + s.cardIds.reduce((x, id) => x + cardValue(player.hand.find((c) => c.id === id)!), 0), 0);
+        if (score > bestScore) {
+          bestScore = score;
+          best = melded;
+        }
+        continue;
+      }
+      play(res.state, i + 1, [...plan, step]);
       if (bestScore > 0 && state.phase !== "playing") return;
     }
   };
+  // A wild swap is a legal meld too: a natural replaces a wild that goes back
+  // to hand, which can be worth more points. Try each as if it were a meld.
+  for (const swap of wildSwaps(game, seat)) {
+    const res = applyAction(structuredClone(game), seat, { type: "take-wild", ...swap });
+    if (res.ok && res.state) play(res.state, 0, []);
+  }
   play(structuredClone(game), 0, []);
   if (best.length > 0) {
     const first = best[0]!;
@@ -649,6 +882,12 @@ export function bestMove(
 export function hasLegalMeld(game: GameState, seat: number): boolean {
   const player = game.seats?.[seat];
   if (!player || !game.teams) return false;
+  if (game.meldedThisTurn) {
+    // The meld-before-discard rule is satisfied once this turn has melded; a
+    // wild swap is still a legal meld, but nothing else is.
+    return wildSwaps(game, seat).length > 0;
+  }
+  if (wildSwaps(game, seat).length > 0) return true;
   const team = teamOf(game, seat);
   const wildOrders = [
     player.hand.filter(isWild).sort(compareCards),
@@ -662,7 +901,8 @@ export function hasLegalMeld(game: GameState, seat: number): boolean {
     groups.set(c.rank, list);
   }
   for (const [rank, cards] of groups) {
-    const existing = team.melds.find((m) => m.rank === rank);
+    // Adding to a closed meld is refused, so never propose it.
+    const existing = team.melds.find((m) => !isRunShape(m.shape) && m.rank === rank && !m.locked);
     if (existing) {
       for (const order of wildOrders) {
         for (const c of cards) {
@@ -686,6 +926,25 @@ export function hasLegalMeld(game: GameState, seat: number): boolean {
           if (res.ok) return true;
         }
       }
+    }
+  }
+  if (game.rules.runsAllowed === true) {
+    for (const meld of team.melds) {
+      if (!isRunShape(meld.shape)) continue;
+      for (const c of player.hand) {
+        if (isWild(c) || c.rank === "3") continue;
+        const res = applyAction(structuredClone(game), seat, {
+          type: "meld", meldId: meld.id, rank: meld.rank, cardIds: [c.id],
+        });
+        if (res.ok) return true;
+      }
+    }
+    const naturals = player.hand.filter((c) => !isWild(c) && c.rank !== "3");
+    for (const run of runCandidates(game, naturals, player.hand.filter(isWild))) {
+      const res = applyAction(structuredClone(game), seat, {
+        type: "meld", meldId: null, rank: run.rank, cardIds: run.cards.map((c) => c.id), shape: "run", startSuit: run.startSuit,
+      });
+      if (res.ok) return true;
     }
   }
   return false;
@@ -764,8 +1023,11 @@ function takeWild(
   const team = game.teams.find((t) => t.melds.some((m) => m.id === meldId));
   const meld = team?.melds.find((m) => m.id === meldId);
   if (!team || !meld) return "There is no such meld on the table.";
+  const run = isRunShape(meld.shape);
   if (meld.locked || meld.canasta) {
-    return `That ${meld.rank} meld is a canasta — its wilds cannot be taken.`;
+    return run
+      ? "That run is a canasta — its wild cannot be taken."
+      : `That ${meld.rank} meld is a canasta — its wilds cannot be taken.`;
   }
   const wild = meld.cards.find((c) => c.id === wildId);
   if (!wild) return "That card is not in the meld.";
@@ -773,7 +1035,23 @@ function takeWild(
   const card = player.hand.find((c) => c.id === cardId);
   if (!card) return "That card is not in your hand.";
   if (isWild(card)) return "A wild can only be swapped for a natural card.";
-  if (card.rank !== meld.rank) return `That meld is ${meld.rank}s; you need a ${meld.rank}.`;
+
+  // Which rank is owed: the meld's rank for a set, the wild's hole for a run.
+  let owed: Rank = meld.rank;
+  if (run) {
+    const span = runSpan(meld.cards);
+    const wilds = meld.cards.filter(isWild);
+    const hole = span?.wildRanks[wilds.findIndex((w) => w.id === wildId)];
+    if (!hole) return "That wild is not filling a gap in the run.";
+    owed = hole;
+    const suit = meld.startSuit ?? meld.cards.find((c) => !isWild(c))?.suit;
+    if (card.suit !== suit) return `That run is one suit; you need a ${owed} of the same suit.`;
+  }
+  if (card.rank !== owed) {
+    return run
+      ? `That wild fills the ${owed}; you need a ${owed}.`
+      : `That meld is ${meld.rank}s; you need a ${meld.rank}.`;
+  }
 
   // You must still be able to discard afterwards.
   if (player.hand.filter((c) => !isRedThree(c)).length <= 1) {
@@ -790,20 +1068,24 @@ function takeWild(
   if (wildsLeft > naturals) return "That meld would have more wilds than naturals.";
 
   const previousValue = team.meldValue;
-  meld.cards = sortMeld(after);
-  meld.canasta = meld.cards.length >= canastaTarget(game.rules, meld.rank);
+  meld.cards = run ? sortRun(after) : sortMeld(after);
+  meld.canasta = isCanasta(game.rules, meld);
   team.meldValue = meldPoints(team.melds);
-  if (!team.onBoard && team.meldValue < boardThreshold(game.rules, team.score)) {
-    meld.cards = sortMeld([...after.filter((c) => c.id !== card.id), wild]);
-    meld.canasta = meld.cards.length >= canastaTarget(game.rules, meld.rank);
+  // A swap never changes a meld's size or its card values, so it can only
+  // lower the opening total by replacing a 2 (20) with a cheaper natural (5).
+  if (!team.onBoard && team.meldValue < previousValue) {
+    meld.cards = run ? sortRun([...after.filter((c) => c.id !== card.id), wild]) : sortMeld([...after.filter((c) => c.id !== card.id), wild]);
+    meld.canasta = isCanasta(game.rules, meld);
     team.meldValue = previousValue;
     return "Taking that wild would break the team's opening total.";
   }
 
   player.hand = sortHand(player.hand.filter((c) => c.id !== card.id).concat(wild));
   game.meldedThisTurn = true;
-  const owner = game.seats.find((p, i) => p && game.seatTeams[i] === team.index)?.seat;
-  game.lastAction = `Seat ${seat + 1} took ${cardLabel(wild)} from the ${meld.rank}s${owner !== undefined && game.seatTeams[seat] !== team.index ? " on the other team" : ""} and swapped in ${cardLabel(card)}.`;
+  const another = game.seatTeams[seat] !== team.index ? " on the other team" : "";
+  game.lastAction = run
+    ? `Seat ${seat + 1} took ${cardLabel(wild)} from a run${another} and swapped in ${cardLabel(card)}.`
+    : `Seat ${seat + 1} took ${cardLabel(wild)} from the ${meld.rank}s${another} and swapped in ${cardLabel(card)}.`;
   return null;
 }
 

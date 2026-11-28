@@ -9,7 +9,7 @@
 
 import { isBlackThree, isRedThree, isWild } from "../shared/cards.ts";
 import type { Card, ClientAction, GameState } from "../shared/types.ts";
-import { applyAction, bestMove, canPickUpDiscard } from "../shared/rules/engine.ts";
+import { applyAction, bestMove, canPickUpDiscard, hasLegalMeld, wildSwaps } from "../shared/rules/engine.ts";
 
 /** Cheapest card that may safely be thrown away: wilds and points kept. */
 function discardPick(game: GameState, seat: number): string | null {
@@ -37,14 +37,34 @@ export function botAction(game: GameState, seat: number): ClientAction | null {
   }
 
   if (game.stage === "mustMeldOrDiscard") {
+    // A wild swap is a legal meld: it pays a wild back into hand. Take one
+    // before discarding, or the meld-before-discard rule would stall.
+    if (game.drewFromStock && !game.meldedThisTurn) {
+      const swap = wildSwaps(game, seat)[0];
+      if (swap) return { type: "take-wild", ...swap };
+    }
     const move = bestMove(game, seat);
-    if (move?.kind === "meld") return { type: "meld", meldId: move.meldId, rank: move.rank, cardIds: move.cardIds };
+    if (move?.kind === "meld") {
+      // A new run must say so, or the engine would read it as a set.
+      return {
+        type: "meld",
+        meldId: move.meldId,
+        rank: move.rank,
+        cardIds: move.cardIds,
+        ...(move.meldId === null && move.plan?.[0]?.shape === "run"
+          ? { shape: "run" as const, startSuit: move.plan[0].startSuit }
+          : {}),
+      };
+    }
     // A hand of one that cannot go out is not a dead end: pass the turn by
     // discarding nothing useful — the engine refuses the last card, so the bot
     // instead ends its turn via a "pass" discard of a card it just drew is not
     // possible either. The engine handles this through go-out checks; if no
     // discard is legal the caller stops and a human keeps the turn.
     if (move?.kind === "discard") return { type: "discard", cardId: move.cardId };
+    // The engine waives meld-before-discard only when nothing can be melded,
+    // so a discard after a stock draw is refused while that is false.
+    if (game.drewFromStock && !game.meldedThisTurn && hasLegalMeld(game, seat)) return null;
     const cardId = discardPick(game, seat);
     if (!cardId) return null;
     // A single card that cannot go out: pass instead of trying a discard the
@@ -74,8 +94,23 @@ export function playBotTurn(game: GameState, seat: number): GameState | null {
     if (state.currentSeat !== seat || state.phase !== "playing") break;
     const action = botAction(state, seat);
     if (!action) break;
+    // A refused action leaves the hand untouched, so repeating it would loop
+    // until the guard runs out and pin the turn on this seat.
+    const before = state.seats[seat]?.hand.map((c) => c.id).join(",") ?? "";
     const res = applyAction(state, seat, action);
     if (!res.ok || !res.state) break;
+    const after = res.state.seats[seat]?.hand.map((c) => c.id).join(",") ?? "";
+    // Nothing may repeat unchanged. A meld that changed nothing means the bot
+    // proposed the same move twice; discard instead of stalling.
+    if (state.stage === "mustMeldOrDiscard" && res.state.stage === "mustMeldOrDiscard" && before === after) {
+      const cardId = discardPick(state, seat);
+      if (!cardId) break;
+      const out = applyAction(state, seat, { type: "discard", cardId });
+      if (!out.ok || !out.state) break;
+      state = out.state;
+      acted = true;
+      break;
+    }
     state = res.state;
     acted = true;
   }

@@ -12,7 +12,7 @@ for (let n = 0; n < GAMES; n++) {
   const four = n % 2 === 0;
   const names = four ? ["A", "B", "C", "D"] : ["A", "B", "C", "D", "E", "F"];
   const teams = four ? [[0, 2], [1, 3]] : [[0, 3], [1, 4], [2, 5]];
-  let game = createGame({ names, teams, rules: { targetScore: 500 } });
+  let game = createGame({ names, teams, rules: { targetScore: 500, runsAllowed: process.env.RUNS === "1" } });
   let steps = 0;
   let rounds = 0;
   while (game.phase !== "gameOver" && steps < 20000) {

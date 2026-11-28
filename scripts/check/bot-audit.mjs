@@ -10,14 +10,14 @@ import { createGame, startNextRound, bestMove, hasLegalMeld, canPickUpDiscard } 
 import { botAction } from "../../src/server/bots.ts";
 import { applyAction } from "../../src/shared/rules/engine.ts";
 
-const stats = { turns: 0, meldTurns: 0, discardPlans: 0, noPlan: 0, pileTaken: 0, wildSwaps: 0, refused: 0 };
+const stats = { turns: 0, meldTurns: 0, discardPlans: 0, noPlan: 0, pileTaken: 0, wildSwaps: 0, runs: 0, refused: 0 };
 const problems = [];
 
 for (let n = 0; n < 10; n++) {
   const four = n % 2 === 0;
   const names = four ? ["A", "B", "C", "D"] : ["A", "B", "C", "D", "E", "F"];
   const teams = four ? [[0, 2], [1, 3]] : [[0, 3], [1, 4], [2, 5]];
-  let game = createGame({ names, teams, rules: { targetScore: 500 } });
+  let game = createGame({ names, teams, rules: { targetScore: 500, runsAllowed: process.env.RUNS === "1" } });
   for (let steps = 0; steps < 2000 && game.phase !== "gameOver"; steps++) {
     if (game.phase === "roundOver") {
       game = startNextRound(game);
@@ -58,6 +58,9 @@ for (let n = 0; n < 10; n++) {
       problems.push(`game ${n}: no bot action at ${game.stage}`);
       break;
     }
+    // Runs are the newest shape: count them so a silent regression (runs
+    // never proposed) shows up in the audit line rather than passing quietly.
+    if (action.type === "meld" && action.shape === "run") stats.runs++;
     const res = applyAction(game, seat, action);
     if (!res.ok) {
       stats.refused++;

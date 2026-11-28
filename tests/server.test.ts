@@ -112,6 +112,17 @@ test("room rules survive create, save and load; old saves fall back to defaults"
     await writeFile(join(dir, "rooms", `${room.id}.json`), JSON.stringify(legacy));
     const reread = await store.loadAll();
     assert.deepEqual(reread[0]!.rules, DEFAULT_RULES);
+
+    // A save from before runs existed keeps its melds as sets.
+    const older = JSON.parse(JSON.stringify(room));
+    older.rules = { runsAllowed: true };
+    older.game = createGame({ names: ["A", "B", "C", "D"], teams: [[0, 2], [1, 3]], deck: buildDeck() });
+    older.game.teams[0]!.melds = [{ id: "k", rank: "K", cards: [], canasta: false, closed: true }];
+    delete older.game.teams[0]!.melds[0].shape;
+    await writeFile(join(dir, "rooms", `${room.id}.json`), JSON.stringify(older));
+    const shaped = await store.loadAll();
+    assert.equal(shaped[0]!.game!.teams[0]!.melds[0]!.shape, "set", "legacy meld should load as a set");
+    assert.equal(shaped[0]!.rules.runsAllowed, true);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

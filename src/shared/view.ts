@@ -1,15 +1,29 @@
 // Derives what a given player is allowed to see and do.
 
-import { sortHand } from "./cards.ts";
+import { isWild, sortHand } from "./cards.ts";
 import { canPickUpDiscard } from "./rules/engine.ts";
+import { runBounds } from "./rules/validate.ts";
 import type {
+  Card,
   ClientView,
   GameState,
   GameView,
   MeldView,
   Room,
   RoomView,
+  Suit,
 } from "./types.ts";
+
+const SUIT_GLYPH: Record<Suit, string> = { S: "♠", H: "♥", D: "♦", C: "♣" };
+
+/** "5–9 ♥" for a run, or its lowest card alone when it has one rank. */
+export function runLabel(cards: Card[]): string {
+  const bounds = runBounds(cards);
+  if (!bounds) return "";
+  const suit: Suit | "J" | undefined = cards.find((c) => !isWild(c))?.suit;
+  const glyph = suit && suit !== "J" ? ` ${SUIT_GLYPH[suit]}` : "";
+  return bounds.low === bounds.high ? `${bounds.low}${glyph}` : `${bounds.low}–${bounds.high}${glyph}`;
+}
 
 export function slotLabel(slot: number): string {
   return String.fromCharCode("A".charCodeAt(0) + slot);
@@ -39,13 +53,23 @@ export function buildRoomView(room: Room, seat: number | null): RoomView {
 
 export function buildGameView(game: GameState): GameView {
   const melds: MeldView[][] = game.teams.map((t) =>
-    t.melds.map((m) => ({
-      id: m.id,
-      rank: m.rank,
-      cards: m.cards,
-      canasta: m.canasta,
-      locked: m.locked === true || m.canasta,
-    })),
+    t.melds.map((m) => {
+      const shape = m.shape === "run" ? "run" : "set";
+      const view: MeldView = {
+        id: m.id,
+        rank: m.rank,
+        shape,
+        cards: m.cards,
+        canasta: m.canasta,
+        locked: m.locked === true || m.canasta,
+      };
+      if (shape === "run") {
+        const natural = m.cards.find((c) => !isWild(c) && c.rank !== "JOKER");
+        view.startSuit = m.startSuit ?? (natural?.suit as Suit | undefined);
+        view.runLabel = runLabel(m.cards);
+      }
+      return view;
+    }),
   );
   return {
     roundId: game.roundId,

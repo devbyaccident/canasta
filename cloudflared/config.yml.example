@@ -1,0 +1,30 @@
+# Cloudflare Tunnel for Canasta.
+#
+# A named tunnel gets you HTTPS (which Web Push requires) without opening a
+# port or owning a server certificate. See the README for the full walk-through;
+# in short:
+#
+#   cloudflared tunnel login
+#   cloudflared tunnel create canasta
+#   cloudflared tunnel route dns canasta canasta.example.com
+#   cloudflared tunnel --config ./cloudflared/config.yml run
+#
+# Copy this file to config.yml and replace the two placeholders: the tunnel
+# UUID printed by `tunnel create`, and your own host name.
+
+tunnel: REPLACE-WITH-TUNNEL-UUID
+credentials-file: /home/you/.cloudflared/REPLACE-WITH-TUNNEL-UUID.json
+
+ingress:
+  - hostname: canasta.example.com
+    service: http://127.0.0.1:3000
+    # Pass the real scheme and client address through, so logs show https
+    # and rate limits / origin checks see the visitor rather than the tunnel.
+    originRequest:
+      httpHostHeader: canasta.example.com
+  # Anything else is refused rather than proxied.
+  - service: http_status:404
+
+# Run alongside the game: `cloudflared tunnel --config cloudflared/config.yml run`.
+# Set PUBLIC_URL=https://canasta.example.com when starting the server so invite
+# links and push notifications use the public address.

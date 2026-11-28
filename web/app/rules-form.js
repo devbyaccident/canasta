@@ -75,6 +75,17 @@ export function mountRuleFields(root, initial) {
   for (const knob of RULE_KNOBS.filter((k) => SHAPE.test(k.key))) {
     field(shapes, knob.label, knob.key, initial[knob.key], knob.min, knob.max);
   }
+  // A second meld shape: same-suit sequences beside same-rank sets.
+  const runs = document.createElement("label");
+  runs.className = "field rule-field switch-field";
+  const runsText = document.createElement("span");
+  runsText.textContent = "Allow runs (same-suit sequences)";
+  const runsInput = document.createElement("input");
+  runsInput.type = "checkbox";
+  runsInput.checked = initial.runsAllowed === true;
+  runs.append(runsText, runsInput);
+  shapes.append(runs);
+  inputs.set("runsAllowed", runsInput);
 
   const set = (rules) => {
     const clean = normalizeRules(rules).rules;
@@ -113,5 +124,6 @@ export function describeRules(rules) {
   const r = normalizeRules(rules).rules;
   const [a, b, c] = r.boardThresholds;
   const reds = r.redThreeDoubled ? " · red 3s double ×4" : "";
-  return `Target ${r.targetScore} · hand ${r.handSize} · opens ${a}/${b}/${c}${reds}`;
+  const runs = r.runsAllowed ? " · runs on" : "";
+  return `Target ${r.targetScore} · hand ${r.handSize} · opens ${a}/${b}/${c}${reds}${runs}`;
 }

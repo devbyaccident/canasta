@@ -1,7 +1,7 @@
 import { savedName, saveName, savedToken, clearToken, toast } from "./net.js";
 import { onState, socket } from "./session.js";
 import { enablePush, registerServiceWorker, showInstallHint } from "./push.js";
-import { loadRules, saveRules, DEFAULT_RULES } from "./rules.js";
+import { loadRules, saveRules, loadPrefs, savePrefs, DEFAULT_RULES } from "./rules.js";
 import { mountRuleFields, describeRules } from "./rules-form.js";
 
 const params = new URLSearchParams(location.search);
@@ -20,6 +20,10 @@ let lobbyRulesSignature = "";
 function boot() {
   $("#name").value = savedName();
   createForm = mountRuleFields($("#rules-fields"), loadRules());
+  const prefs = loadPrefs();
+  const bestSwitch = $("#pref-best-move");
+  bestSwitch.checked = prefs.bestMove;
+  bestSwitch.addEventListener("change", () => savePrefs({ bestMove: bestSwitch.checked }));
   if (inviteCode) {
     $("#code").value = inviteCode;
   }

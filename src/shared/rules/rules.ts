@@ -24,7 +24,7 @@ export type NumericKnob =
   | "canastaSize";
 
 /** Compile-time check that the list above stays in step with GameRules. */
-const NUMERIC_ONLY: Record<Exclude<keyof GameRules, "redThreeDoubled">, true> = {
+const NUMERIC_ONLY: Record<Exclude<keyof GameRules, "redThreeDoubled" | "runsAllowed">, true> = {
   targetScore: true,
   handSize: true,
   boardThresholds: true,
@@ -53,6 +53,7 @@ export const DEFAULT_RULES: GameRules = {
   minNaturals: 3,
   maxMeldSize: 12,
   canastaSize: 7,
+  runsAllowed: false,
 };
 
 /** Score bands: under 1000 uses [0], 1000–1499 uses [1], 1500+ uses [2]. */
@@ -131,5 +132,6 @@ export function normalizeRules(input: unknown): { rules: GameRules; notes: strin
   }
   rules.boardThresholds = clampThresholds(src.boardThresholds, notes);
   rules.redThreeDoubled = src.redThreeDoubled === true;
+  rules.runsAllowed = src.runsAllowed === true;
   return { rules, notes };
 }

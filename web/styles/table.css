@@ -588,6 +588,32 @@
   font-size: 0.85rem;
 }
 
+/* Set / run choice while laying a meld. */
+.shape-chips {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.shape-chips .chip {
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 12px;
+  min-height: 34px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.shape-chips .chip.on {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
 /* Round over ------------------------------------------------------------- */
 
 .sheet {
@@ -731,4 +757,31 @@
 
 #confirm-text {
   white-space: pre-line;
+}
+
+/* Actions at the foot of a sheet (quick rules, full rules). */
+.sheet-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.sheet-actions button {
+  min-height: 44px;
+  min-width: 96px;
+}
+
+/* The quick sheet must not push its buttons off a small phone. */
+.help-card {
+  max-height: min(90vh, 720px);
+  overflow-y: auto;
+}
+
+.bar-button#rules-open {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0 10px;
+  min-width: 44px;
 }

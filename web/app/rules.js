@@ -23,6 +23,27 @@ export function saveRules(rules) {
   }
 }
 
+// Player preferences that are not part of the room's rules: they change this
+// browser only (the best-move hint, for instance), never the table.
+const PREFS_KEY = "canasta.prefs";
+
+export function loadPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+    return { bestMove: raw?.bestMove === true };
+  } catch {
+    return { bestMove: false };
+  }
+}
+
+export function savePrefs(prefs) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ bestMove: prefs?.bestMove === true }));
+  } catch {
+    // Private mode: the switch simply does not persist.
+  }
+}
+
 export function sameRules(a, b) {
   return JSON.stringify(normalizeRules(a).rules) === JSON.stringify(normalizeRules(b).rules);
 }

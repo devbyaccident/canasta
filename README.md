@@ -46,6 +46,61 @@ canasta.example.com {
 
 Caddy terminates TLS and proxies the WebSocket upgrade automatically.
 
+### Cloudflare Tunnel
+
+A [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
+gives the game a public `https://` address without a port forward or a
+certificate of your own — which matters because Web Push only works over HTTPS.
+Keep the server on `127.0.0.1` and let `cloudflared` be the only way in.
+
+1. Install `cloudflared` and log in to the Cloudflare account that owns your
+   domain:
+
+   ```sh
+   cloudflared tunnel login
+   ```
+
+2. Create the tunnel (the output contains the UUID you need next):
+
+   ```sh
+   cloudflared tunnel create canasta
+   ```
+
+3. Point a host name at it:
+
+   ```sh
+   cloudflared tunnel route dns canasta canasta.example.com
+   ```
+
+4. Copy [`cloudflared/config.yml.example`](cloudflared/config.yml.example) to
+   `cloudflared/config.yml` and replace the tunnel UUID and host name.
+
+5. Start the game with the public address, then the tunnel:
+
+   ```sh
+   PUBLIC_URL=https://canasta.example.com HOST=127.0.0.1 npm start
+   cloudflared tunnel --config cloudflared/config.yml run
+   ```
+
+`PUBLIC_URL` is what invite links and push notifications use, so it must be the
+tunnel's host name. `HOST=127.0.0.1` keeps the room private to the machine
+running the tunnel instead of exposing port 3000 on the local network.
+
+To keep both running, install the tunnel as a service so it starts with the
+machine:
+
+```sh
+cloudflared service install
+```
+
+(On a machine without systemd, run `cloudflared tunnel --config … run` under
+whatever supervisor you already use.)
+
+The example config also sends the public host name as the `Host` header, so the
+server sees the same origin the browser used. If you put another proxy or access
+policy in front of the tunnel, set `PUBLIC_URL` to whatever address players
+actually type into their phones.
+
 ## Notifications on phones
 
 - **Android (Chrome)**: tap *Turn notifications* in the lobby and allow them.
@@ -64,7 +119,12 @@ tab is closed. Expired subscriptions are dropped automatically.
 - **Values**: 8/9/10 = 10, 4/5/6/7/J/Q/K and black 3 = 5, aces 20, 2s 20,
   jokers 50, red 3s 100.
 - **Wilds** are 2s and jokers. A meld must always hold **more natural cards than
-  wilds**.
+  wilds**. They stand in for any card in a set or a run.
+- **Runs** (optional, off by default): three or more cards of one suit in order,
+  from 3 up to the king. A wild may only fill a gap *inside* the run, and a run
+  grows one card at either end. Aces are left out of runs, because a wild 2 would
+  make A-2-3-4-5 ambiguous. A run of canasta size is a canasta like any other,
+  and a wild in a run is taken by the card it stands for, in that suit.
 - **Red 3s** score 100 and are replaced from the stock with an extra draw (which
   can cascade).
 - **Black 3s** cannot be melded; discarding one blocks the discard pile.
@@ -86,9 +146,10 @@ tab is closed. Expired subscriptions are dropped automatically.
   pile), plus one replacement for each red 3 turned up. Playing cards from your
   hand never draws.
 - **Stealing wilds**: a 2 or joker sitting in a meld that is not yet a canasta
-  can be swapped out, on your turn, for a natural card of that meld's rank from
-  your hand. Anyone may do it, on their own team's table or the opponents'.
-  The wild comes into your hand.
+  can be swapped out, on your turn, for the natural card it stands for — a card
+  of that meld's rank, or, in a run, the card of the gap it fills, in the run's
+  suit. Anyone may do it, on their own team's table or the opponents'. The wild
+  comes into your hand.
 - The game ends when a team reaches **2000** points.
 - Holding only your last card before the team has a canasta? The turn passes
   instead of leaving the player stuck.
@@ -103,6 +164,7 @@ The numbers above are the defaults. The host can change them per room:
 | Clean bonus / first canasta / further canasta | 100 / 200 / 100 | 0–1000 |
 | Red three | 100 | 0–500 |
 | Double red threes for a team with all four | off | switch |
+| Runs (same-suit sequences) | off | switch |
 | Going out | 100 | 0–500 |
 | Naturals per meld | 3 | 2–5 |
 | Meld size cap | 12 | 7–15 |
@@ -111,7 +173,13 @@ The numbers above are the defaults. The host can change them per room:
 Card values and the black-3 pile block are fixed. Your choices are remembered
 in the browser ("Remember these as my defaults"), and the host can still edit
 them in the lobby until the cards are dealt. Everyone in the room sees the
-room's rules in the lobby and in the in-game help sheet.
+room's rules in the lobby and in the in-game help sheet: the **Rules** button in
+the table bar opens a one-screen summary of a turn, and **?** opens the full
+rules and scoring. New players see the short sheet once.
+
+**Best move** is a hint, not a rule. Turn it on under *My preferences* on the
+start page and a **Best move** button appears on your turn; it suggests the
+whole turn (melds *and* the final discard) and always asks before playing.
 
 ### Testing with bots
 

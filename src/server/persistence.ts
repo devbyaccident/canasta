@@ -80,6 +80,8 @@ export class Store {
         for (const team of room.game?.teams ?? []) {
           for (const meld of team.melds) {
             if (meld.locked === undefined) meld.locked = meld.canasta === true;
+            // Saves from before runs existed hold only sets.
+            if (meld.shape === undefined) meld.shape = "set";
           }
         }
         rooms.push(room);

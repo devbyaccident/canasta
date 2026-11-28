@@ -54,8 +54,37 @@ h3 {
   letter-spacing: -0.01em;
 }
 
+.brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .brand h1 {
   font-size: 2rem;
+  margin: 0;
+}
+
+/* Source link: quiet until touched, still a 44px tap target. */
+.source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.source:hover,
+.source:focus-visible {
+  color: inherit;
+  border-color: currentColor;
 }
 
 .tagline,
@@ -406,12 +435,35 @@ hr {
 }
 
 /* A switch row: the label wraps, the control stays on the right. */
-.rule-field.switch-field {
+.rule-field.switch-field,
+.rules-editor .check.switch-field {
+  display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
+  gap: 10px;
   /* A full row of tap area around a 26px switch. */
   min-height: 44px;
   padding: 6px 0;
+  color: var(--text, inherit);
+}
+
+.rule-field.switch-field input[type="checkbox"],
+.rules-editor .check.switch-field input[type="checkbox"] {
+  width: 44px;
+  height: 26px;
+  min-height: 26px;
+  margin: 0;
+  accent-color: var(--accent);
+  /* The switch is visually 26px but answers taps across its 44px row. */
+  outline-offset: 9px;
+  box-shadow: 0 0 0 9px transparent;
+  position: relative;
+}
+
+.rules-editor .check.switch-field .hint {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
 }
 
 .rule-field.switch-field input[type="checkbox"] {
