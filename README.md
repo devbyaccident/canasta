@@ -104,10 +104,14 @@ room's rules in the lobby and in the in-game help sheet.
 
 ### Testing with bots
 
-The host can start a room before every seat is filled: **Start with bots…**
-fills the empty seats with simple bots that draw, meld when they can and
-discard. Two real players are enough. Bots never pick up the pile unless the
-engine says the top card is usable.
+Every empty seat in the lobby has an **Add bot** button (host only), and the
+moment a real player joins that seat the button is replaced by their name. Bots
+play simply: draw, meld when they can, discard. Tapping a bot row makes it your
+partner straight away, since a bot never picks anyone back.
+
+You can start as soon as 2 people are seated: **Start with bots** fills any
+remaining seats, and the Start button says **Add bots to fill the table** while
+seats are empty.
 
 ## Development
 

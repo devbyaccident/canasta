@@ -14,6 +14,8 @@ import { playBotTurn } from "./bots.ts";
 import { buildClientView } from "../shared/view.ts";
 import { Store } from "./persistence.ts";
 import {
+  addBot,
+  allPaired,
   autoPair,
   buildTeams,
   createRoom,
@@ -21,6 +23,7 @@ import {
   isSeated,
   pickOf,
   proposePairing,
+  removeBot,
   removeSeat,
   seatPlayer,
   withdrawPairing,
@@ -269,6 +272,48 @@ export class Hub {
           return;
         }
         autoPair(ctx.room);
+        this.persist(ctx.room);
+        this.broadcast(ctx.room);
+        return;
+      }
+
+      case "add-bot": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        if (ctx.seat !== ctx.room.hostSeat) {
+          this.error(conn, "Only the host can add bots.");
+          return;
+        }
+        if (ctx.room.phase !== "lobby") {
+          this.error(conn, "The game has already started.");
+          return;
+        }
+        const info = addBot(ctx.room, msg.seat);
+        if (typeof info === "string") {
+          this.error(conn, info);
+          return;
+        }
+        this.persist(ctx.room);
+        this.broadcast(ctx.room);
+        return;
+      }
+
+      case "remove-bot": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        if (ctx.seat !== ctx.room.hostSeat) {
+          this.error(conn, "Only the host can remove bots.");
+          return;
+        }
+        if (ctx.room.phase !== "lobby") {
+          this.error(conn, "The game has already started.");
+          return;
+        }
+        const err = removeBot(ctx.room, msg.seat);
+        if (err) {
+          this.error(conn, err);
+          return;
+        }
         this.persist(ctx.room);
         this.broadcast(ctx.room);
         return;

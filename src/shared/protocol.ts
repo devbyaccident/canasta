@@ -13,6 +13,10 @@ export type ClientMessage =
   | { t: "pick-partner"; seat: number }
   | { t: "withdraw-pick" }
   | { t: "auto-pair" }
+  /** Host only, lobby only: seat a bot in `seat` (or the first free seat). */
+  | { t: "add-bot"; seat?: number }
+  /** Host only, lobby only: unseat a bot. */
+  | { t: "remove-bot"; seat: number }
   | { t: "start-game" }
   | { t: "leave" }
   | { t: "action"; action: ClientAction }

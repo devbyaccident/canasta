@@ -112,15 +112,15 @@ $("#start").addEventListener("click", async () => {
   await requestNotifications();
   net.send({ t: "start-game" });
 });
-$("#start-bots").addEventListener("click", () => {
-  const room = view.room;
-  if (!room) return;
-  const bots = room.seats.filter((s) => !s).length;
-  if (!confirm(`Start with ${bots} bot${bots === 1 ? "" : "s"} filling the empty seats?\n\nBots play a simple game so you can try yours out.`)) {
+$("#add-bot-any").addEventListener("click", () => {
+  const empty = view.room?.seats.findIndex((s) => !s) ?? -1;
+  if (empty < 0) {
+    toast("Every seat is taken.");
     return;
   }
-  net.send({ t: "start-game" });
+  net.send({ t: "add-bot", seat: empty });
 });
+
 $("#notify").addEventListener("click", () => requestNotifications());
 $("#leave-room").addEventListener("click", () => {
   net.send({ t: "leave" });
@@ -152,6 +152,11 @@ async function requestNotifications() {
 // Rendering
 // ---------------------------------------------------------------------------
 
+/** Can the current player pick this seat as a partner right now? */
+function okToPickMe(info, seat, mySeat, paired, picked) {
+  return !!info && mySeat !== null && seat !== mySeat && !paired && !picked;
+}
+
 function render() {
   const room = view.room;
   $("#home-panel").hidden = true;
@@ -174,7 +179,7 @@ function render() {
     const paired = room.myPartner === i;
     const picked = room.myPick === i;
     const row = document.createElement("li");
-    row.className = `seat${info ? "" : " empty"}${paired ? " paired" : ""}${mySeat === i ? " me" : ""}`;
+    row.className = `seat${info ? "" : " empty"}${info?.isBot ? " bot" : ""}${paired ? " paired" : ""}${mySeat === i ? " me" : ""}`;
     const label = document.createElement("span");
     label.className = "label";
     label.textContent = room.labels[i];
@@ -183,17 +188,52 @@ function render() {
     name.textContent =
       paired || mySeat === i
         ? info?.name ?? "Empty"
+        : info?.isBot
+        ? info.name
         : info
           ? `${info.name.slice(0, 1)}${"•".repeat(Math.max(2, Math.min(8, info.name.length - 1)))}`
           : "Empty";
     const tag = document.createElement("span");
     tag.className = "tag";
     if (mySeat === i) tag.textContent = isHost ? "you · host" : "you";
+    else if (info?.isBot) tag.textContent = paired ? "your bot partner" : "bot";
     else if (paired) tag.textContent = "partner ✓";
     else if (picked) tag.textContent = "picked";
     else if (info && !info.connected) tag.textContent = "offline";
     row.append(label, name, tag);
-    if (info && mySeat !== i && !paired && mySeat !== null && view.me?.seat !== null) {
+
+    // Empty seat: one tap to put a bot there. The button goes away the moment
+    // a real player takes the seat (or it is filled by a bot).
+    if (!info && isHost) {
+      row.classList.add("can-add-bot");
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "add-bot";
+      add.textContent = "Add bot";
+      add.setAttribute("aria-label", `Add a bot to seat ${room.labels[i]}`);
+      add.addEventListener("click", (event) => {
+        event.stopPropagation();
+        net.send({ t: "add-bot", seat: i });
+      });
+      row.append(add);
+    }
+
+    if (info?.isBot && isHost) {
+      row.classList.add("can-remove-bot");
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "remove-bot";
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", `Remove ${info.name} from seat ${room.labels[i]}`);
+      remove.addEventListener("click", (event) => {
+        event.stopPropagation();
+        net.send({ t: "remove-bot", seat: i });
+      });
+      row.append(remove);
+    }
+
+    // Picking: a human pick waits for them to pick back; a bot pairs at once.
+    if (okToPickMe(info, i, mySeat, paired, picked)) {
       row.classList.add("pickable");
       row.addEventListener("click", () => net.send({ t: "pick-partner", seat: i }));
     }
@@ -201,9 +241,12 @@ function render() {
   }
 
   const status = $("#pair-status");
+  const bots = room.seats.filter((s) => s?.isBot).length;
   if (!ready) {
     const missing = room.maxPlayers - filled;
-    status.textContent = `Waiting for ${missing} more player${missing === 1 ? "" : "s"}… Share the link above.`;
+    status.textContent = isHost
+      ? `Waiting for ${missing} more player${missing === 1 ? "" : "s"} — share the link, or tap Add bot on an empty seat to play now.`
+      : `Waiting for ${missing} more player${missing === 1 ? "" : "s"}… Share the link above.`;
   } else if (room.myPartner !== null) {
     status.textContent = `You're partnered with ${room.seats[room.myPartner]?.name}.`;
   } else if (room.myPick !== null) {
@@ -214,20 +257,26 @@ function render() {
 
   $("#withdraw").hidden = room.myPick === null || room.myPartner !== null;
   $("#auto-pair").hidden = !isHost;
+  $("#add-bot-any").hidden = !isHost || ready;
   $("#start").hidden = !isHost;
-  $("#start-bots").hidden = !isHost || ready || filled < 2;
 
   renderLobbyRules(isHost);
 
-  const teamsReady = room.seats.every(
-    (s, i) => !s || room.pairing.some((p) => p.fromSeat === i || p.toSeat === i),
+  // Bots count as readied: they never pick, but leftover bots team up.
+  const humans = room.seats.filter((s) => s && !s.isBot).length;
+  const humansPaired = room.seats.every(
+    (s, i) => !s || s.isBot || room.pairing.some((p) => p.fromSeat === i || p.toSeat === i),
   );
+  const teamsReady = humansPaired && (humans <= 2 || bots > 0 || ready);
   $("#start").disabled = !ready || !teamsReady;
   $("#start").textContent = !ready
     ? "Waiting for players…"
     : teamsReady
       ? "Deal the cards"
       : "Everyone needs a partner";
+  if (!ready && filled >= 2 && isHost) {
+    $("#start").textContent = "Add bots to fill the table";
+  }
 }
 
 showInstallHint($("#install-hint"));

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  addBot,
   autoPair,
   buildTeams,
   createRoom,
@@ -8,6 +9,7 @@ import {
   partnerOf,
   pickOf,
   proposePairing,
+  removeBot,
   removeSeat,
   seatPlayer,
   slotLabel,
@@ -23,6 +25,11 @@ function roomOf(n: 4 | 6): Room {
     assert.equal(typeof res, "object", String(res));
   }
   return room;
+}
+
+/** Empty a seat the way a player leaving would. */
+function free(room: Room, seat: number): void {
+  removeSeat(room, seat);
 }
 
 function pair(room: Room, a: number, b: number) {
@@ -86,19 +93,32 @@ test("withdrawing a pick is allowed until cards are dealt", () => {
   assert.equal(pickOf(room, 0), null);
 });
 
-test("buildTeams falls back to an unpicked seat only when it can complete", () => {
-  // One mutual pair plus a host who never picked: everyone still gets a
-  // partner to pair with, in seat order.
+test("buildTeams refuses a human who has not picked anyone", () => {
   const room = roomOf(4);
   pair(room, 0, 2);
-  assert.deepEqual(buildTeams(room), [[0, 2], [1, 3]]);
+  assert.match(String(buildTeams(room)), /Ben has not been paired/);
 });
 
-test("buildTeams pairs humans with each other before bots", () => {
+test("buildTeams refuses an unpaired human but lets leftover bots team up", () => {
   const room = roomOf(4);
   // Seats 2 and 3 are bots (short-handed start), nobody picked anyone.
   for (const seat of [2, 3]) room.seats[seat]!.isBot = true;
+  assert.match(String(buildTeams(room)), /Ann has not been paired/);
+  pair(room, 0, 1);
   assert.deepEqual(buildTeams(room), [[0, 1], [2, 3]]);
+});
+
+test("a human paired with a bot starts even without full seats", () => {
+  const room = roomOf(4);
+  free(room, 2);
+  free(room, 3);
+  addBot(room, 2);
+  addBot(room, 3);
+  pair(room, 0, 1);
+  proposePairing(room, 0, 2);
+  proposePairing(room, 1, 2); // bot 2 is now taken by seat 0
+  proposePairing(room, 1, 3);
+  assert.deepEqual(buildTeams(room), [[0, 2], [1, 3]]);
 });
 
 test("six seats with two bots form three teams including the bots", () => {
@@ -149,4 +169,59 @@ test("host moves when the host leaves", () => {
   assert.equal(room.hostSeat, 0);
   removeSeat(room, 0);
   assert.equal(room.hostSeat, 1);
+});
+test("a bot added to the lobby picks no partner; a human who picks it pairs at once", () => {
+  const room = roomOf(4);
+  free(room, 2);
+  const bot = addBot(room, 2);
+  if (typeof bot === "string") assert.fail(bot);
+  assert.equal(typeof bot, "object");
+  assert.equal(room.seats[2]!.isBot, true);
+  assert.equal(room.seats[2]!.connected, false);
+  assert.equal(room.seats[2]!.name, "Bot 1");
+  assert.equal(partnerOf(room, 2), null, "bots never pick on their own");
+
+  proposePairing(room, 0, 2);
+  assert.equal(partnerOf(room, 0), 2);
+  assert.equal(partnerOf(room, 2), 0);
+});
+
+test("bots take the lowest free bot name and refuse a full room", () => {
+  const room = roomOf(4);
+  free(room, 1);
+  const first = addBot(room);
+  if (typeof first === "string") assert.fail(first);
+  assert.equal(first.name, "Bot 1");
+  free(room, 2);
+  const second = addBot(room);
+  if (typeof second === "string") assert.fail(second);
+  assert.equal(second.name, "Bot 2");
+  const full = addBot(room);
+  assert.equal(typeof full, "string");
+});
+
+test("removing a bot frees the seat and drops the human's pick", () => {
+  const room = roomOf(4);
+  free(room, 1);
+  addBot(room, 1);
+  proposePairing(room, 3, 1);
+  assert.equal(partnerOf(room, 3), 1);
+  assert.equal(removeBot(room, 1), null);
+  assert.equal(room.seats[1], null);
+  assert.equal(partnerOf(room, 3), null);
+  assert.equal(pickOf(room, 3), null);
+  // A real player cannot be removed as a bot.
+  assert.match(String(removeBot(room, 0)), /Only bots/);
+});
+
+test("bots pair with each other; an unpaired human still blocks the start", () => {
+  const room = roomOf(4);
+  for (const seat of [2, 3]) {
+    free(room, seat);
+    addBot(room, seat);
+  }
+  // Seats 0 and 1 are humans who never picked anyone: refused.
+  assert.match(String(buildTeams(room)), /has not been paired/);
+  pair(room, 0, 1);
+  assert.deepEqual(buildTeams(room), [[0, 1], [2, 3]]);
 });

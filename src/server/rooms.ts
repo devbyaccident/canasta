@@ -44,7 +44,7 @@ export function createRoom(maxPlayers: 4 | 6, rules?: Partial<GameRules>): Room 
 }
 
 /** Seat a player at the next free seat (or a requested one). */
-export function seatPlayer(room: Room, name: string, seat?: number): SeatInfo | string {
+export function seatPlayer(room: Room, name: string, seat?: number, isBot = false): SeatInfo | string {
   const trimmed = name.trim().slice(0, 20);
   if (trimmed.length === 0) return "Please enter a name.";
   if (room.seats.some((s) => s && s.name.toLowerCase() === trimmed.toLowerCase())) {
@@ -58,9 +58,10 @@ export function seatPlayer(room: Room, name: string, seat?: number): SeatInfo | 
     name: trimmed,
     token: randomId(),
     joinedAt: Date.now(),
-    connected: true,
+    connected: !isBot,
     lastSeen: Date.now(),
   };
+  if (isBot) info.isBot = true;
   room.seats[target] = info;
   if (room.seats[room.hostSeat] === null) room.hostSeat = target;
   room.updatedAt = Date.now();
@@ -75,6 +76,50 @@ export function removeSeat(room: Room, seat: number): void {
   }
   room.pairing = room.pairing.filter((p) => p.fromSeat !== seat && p.toSeat !== seat);
   room.updatedAt = Date.now();
+}
+
+/** Names "Bot 1", "Bot 2", … skipping numbers already in the room. */
+function nextBotName(room: Room): string {
+  const taken = new Set(room.seats.filter((s) => s?.isBot).map((s) => s!.name));
+  for (let n = 1; n <= 99; n++) {
+    const name = `Bot ${n}`;
+    if (!taken.has(name)) return name;
+  }
+  return "Bot";
+}
+
+/**
+ * Host action: seat a bot in `seat` (or the first free seat). Bots never pick
+ * partners, so their pairing only happens when a human picks them.
+ */
+export function addBot(room: Room, seat?: number): SeatInfo | string {
+  const free = room.seats.map((s, i) => (s === null ? i : -1)).filter((i) => i >= 0);
+  if (free.length === 0) return "This room is full.";
+  const target = seat !== undefined && room.seats[seat] === null ? seat : free[0]!;
+  const info = seatPlayer(room, nextBotName(room), target, true);
+  if (typeof info === "string") return info;
+  room.updatedAt = Date.now();
+  return info;
+}
+
+/**
+ * Host action: unseat a bot. Any pick involving it is dropped, so the human
+ * who picked it is free to choose someone else.
+ */
+export function removeBot(room: Room, seat: number): string | null {
+  const info = room.seats[seat];
+  if (!info) return "That seat is empty.";
+  if (!info.isBot) return "Only bots can be removed.";
+  room.seats[seat] = null;
+  room.pairing = room.pairing.filter((p) => p.fromSeat !== seat && p.toSeat !== seat);
+  room.updatedAt = Date.now();
+  return null;
+}
+
+/** True when every seated player has a partner. */
+export function allPaired(room: Room): boolean {
+  const seats = room.seats.map((s, i) => (s ? i : -1)).filter((i) => i >= 0);
+  return seats.length >= 2 && seats.every((s) => partnerOf(room, s) !== null);
 }
 
 export function findSeatByToken(room: Room, token: string): SeatInfo | null {
@@ -93,6 +138,13 @@ export function proposePairing(room: Room, fromSeat: number, toSeat: number): st
   if (fromSeat === toSeat) return "Pick someone else.";
   if (!room.seats[fromSeat] || !room.seats[toSeat]) return "That slot is empty.";
   room.pairing = room.pairing.filter((p) => p.fromSeat !== fromSeat);
+  // A bot never picks anyone back, so tapping one is an instant partnership
+  // (and the bot must drop any pick it would otherwise have made).
+  if (room.seats[toSeat]!.isBot) {
+    room.pairing = room.pairing.filter((p) => p.fromSeat !== toSeat);
+    forcePair(room, fromSeat, toSeat);
+    return null;
+  }
   const proposal: PairingProposal = { fromSeat, toSeat, status: "proposed" };
   room.pairing.push(proposal);
   resolvePairs(room);
@@ -197,10 +249,12 @@ export function buildTeams(room: Room): number[][] | string {
     // Short-handed start (the server filled empty seats with bots): pair with
     // the nearest free seat, preferring another bot so a lone human does not
     // get two robot partners while bots team up with each other.
-    const free = seats.filter((s) => !seen.has(s) && s !== seat);
-    const mate = isBot(seat)
-      ? (free.find((s) => isBot(s)) ?? free[0])
-      : (free.find((s) => !isBot(s)) ?? free[0]);
+    // Left-over bots team up with each other; a left-over human needs a
+    // partner (pick someone, or add a bot to play with).
+    if (!isBot(seat)) {
+      return `${room.seats[seat]!.name} has not been paired with anyone.`;
+    }
+    const mate = seats.find((s) => !seen.has(s) && s !== seat && isBot(s));
     if (mate === undefined) {
       return `${room.seats[seat]!.name} has not been paired with anyone.`;
     }

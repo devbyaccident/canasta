@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/server/persistence.ts";
-import { buildTeams, createRoom, seatPlayer } from "../src/server/rooms.ts";
+import { buildTeams, createRoom, proposePairing, seatPlayer } from "../src/server/rooms.ts";
 import { playBotTurn } from "../src/server/bots.ts";
 import { createGame } from "../src/shared/rules/engine.ts";
 import { buildDeck } from "../src/shared/cards.ts";
@@ -147,6 +147,9 @@ test("short-handed start fills empty seats with bots and deals", () => {
     if (info) continue;
     room.seats[seat] = { seat, name: `Bot ${seat + 1}`, token: "", joinedAt: 0, connected: false, lastSeen: 0, isBot: true };
   }
+  // The two humans must pick each other; the bots team up on their own.
+  assert.equal(proposePairing(room, 0, 1), null);
+  assert.equal(proposePairing(room, 1, 0), null);
   const teams = buildTeams(room);
   assert.ok(Array.isArray(teams), String(teams));
   assert.deepEqual(teams, [[0, 1], [2, 3]]);

@@ -279,6 +279,48 @@ hr {
   opacity: 0.55;
 }
 
+/* An empty seat the host can fill with a bot: keep it legible, the button is
+   the call to action. */
+.seat.can-add-bot {
+  opacity: 1;
+  grid-template-columns: 32px 1fr auto auto;
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.seat .add-bot {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.seat .add-bot:active {
+  transform: scale(0.97);
+}
+
+.seat .remove-bot {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.seat.bot {
+  background: rgba(242, 181, 68, 0.08);
+}
+
+.seat.can-remove-bot {
+  grid-template-columns: 32px 1fr auto auto;
+}
+
 .pair-status {
   color: var(--muted);
   font-size: 0.9rem;
