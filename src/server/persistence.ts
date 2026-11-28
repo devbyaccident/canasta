@@ -7,6 +7,7 @@
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Room } from "../shared/types.ts";
+import { DEFAULT_RULES, normalizeRules } from "../shared/rules/rules.ts";
 
 export class Store {
   readonly dir: string;
@@ -65,7 +66,12 @@ export class Store {
       if (!name.endsWith(".json")) continue;
       try {
         const raw = await readFile(join(this.dir, name), "utf8");
-        rooms.push(JSON.parse(raw) as Room);
+        const room = JSON.parse(raw) as Room;
+        // Saves from before rules existed (or from a newer client) get sane
+        // values rather than breaking the load.
+        room.rules = normalizeRules(room.rules).rules;
+        if (room.game && !room.game.rules) room.game.rules = room.rules ?? DEFAULT_RULES;
+        rooms.push(room);
       } catch {
         console.warn(`[store] could not load ${name}`);
       }

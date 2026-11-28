@@ -1,8 +1,11 @@
 // Pure rule predicates. No state mutation lives here — the engine applies
 // results. Every rule below is exercised by tests/engine.test.ts.
+//
+// Shapes and thresholds come from GameRules so a room's settings decide them.
 
 import { cardValue, isBlackThree, isJoker, isRedThree, isWild } from "../cards.ts";
-import type { Card, Meld, Rank } from "../types.ts";
+import type { Card, GameRules, Meld, Rank } from "../types.ts";
+import { DEFAULT_RULES } from "./rules.ts";
 
 export interface MeldDraft {
   /** The natural rank of the meld. */
@@ -13,17 +16,15 @@ export interface MeldDraft {
 }
 
 /**
- * Meld threshold a team must reach to get on the board, based on its score.
- * Under 1000 → 60, 1000–1499 → 90, 1500+ → 120.
+ * Meld threshold a team must reach to get on the board, based on its score:
+ * the room's three bands (default 60 / 90 / 120).
  */
-export function boardThreshold(teamScore: number): number {
-  if (teamScore >= 1500) return 120;
-  if (teamScore >= 1000) return 90;
-  return 60;
+export function boardThreshold(rules: GameRules, teamScore: number): number {
+  const [low, mid, high] = rules.boardThresholds;
+  if (teamScore >= 1500) return high;
+  if (teamScore >= 1000) return mid;
+  return low;
 }
-
-/** Natural cards required at the bottom of a meld. */
-export const MIN_NATURAL_PER_MELD = 3;
 
 /**
  * Maximum wilds in a meld: there must always be more natural cards than
@@ -33,15 +34,15 @@ export function maxWilds(naturalCount: number): number {
   return Math.max(0, naturalCount - 1);
 }
 
-export function canastaTarget(rank: Rank): number {
-  return rank === "3" ? 4 : 7;
+export function canastaTarget(rules: GameRules, rank: Rank): number {
+  return rank === "3" ? 4 : rules.canastaSize;
 }
 
-export function isCanasta(meld: { cards: Card[] }): boolean {
+export function isCanasta(rules: GameRules, meld: { cards: Card[] }): boolean {
   const naturals = meld.cards.filter((c) => !isWild(c));
   const rank = naturals[0]?.rank;
   if (!rank) return false;
-  return meld.cards.length >= canastaTarget(rank);
+  return meld.cards.length >= canastaTarget(rules, rank);
 }
 
 /** Cards that may never be melded. */
@@ -49,7 +50,7 @@ export function isUnmeldable(card: Card): boolean {
   return card.rank === "3" || isJoker(card) ? false : isRedThree(card) || isBlackThree(card);
 }
 
-export function validateMeldShape(rank: Rank, cards: Card[]): string | null {
+export function validateMeldShape(rules: GameRules, rank: Rank, cards: Card[]): string | null {
   const naturals = cards.filter((c) => !isWild(c));
   const wilds = cards.filter((c) => isWild(c));
 
@@ -61,11 +62,11 @@ export function validateMeldShape(rank: Rank, cards: Card[]): string | null {
 
   if (rank === "3") return "Threes cannot be melded.";
 
-  if (naturals.length < MIN_NATURAL_PER_MELD) {
-    return `A new meld needs at least ${MIN_NATURAL_PER_MELD} natural cards.`;
+  if (naturals.length < rules.minNaturals) {
+    return `A new meld needs at least ${rules.minNaturals} natural cards.`;
   }
-  if (naturals.length + wilds.length > 12) {
-    return "A meld cannot grow beyond 12 cards.";
+  if (naturals.length + wilds.length > rules.maxMeldSize) {
+    return `A meld cannot grow beyond ${rules.maxMeldSize} cards.`;
   }
   if (wilds.length > maxWilds(naturals.length)) {
     return `Too many wild cards for ${naturals.length} naturals (max ${maxWilds(naturals.length)}).`;
@@ -77,22 +78,27 @@ export function validateMeldShape(rank: Rank, cards: Card[]): string | null {
  * Opening total: before a team is on the board, the combined value of every
  * card it has laid (new melds and additions, wilds included) must reach the
  * board threshold for its score. `validateMeldShape` enforces the other part:
- * the first meld needs three naturals.
+ * the first meld needs the room's minimum naturals.
  */
 export function validateOpeningMeld(
+  rules: GameRules,
   teamMeldValue: number,
   cards: Card[],
   teamScore: number,
 ): string | null {
   const total = teamMeldValue + cards.reduce((acc, c) => acc + cardValue(c), 0);
-  const need = boardThreshold(teamScore);
+  const need = boardThreshold(rules, teamScore);
   if (total < need) {
     return `Your team needs ${need} points on the table to get on the board (that would be ${total}). Try melding more cards at once.`;
   }
   return null;
 }
 
-export function validateAddToMeld(meld: Meld, cards: Card[]): string | null {
+export function validateAddToMeld(
+  rules: GameRules,
+  meld: Meld,
+  cards: Card[],
+): string | null {
   if (meld.cards.length === 0) return "That meld is empty.";
   const rank = meld.rank;
   const combined = [...meld.cards, ...cards];
@@ -101,9 +107,16 @@ export function validateAddToMeld(meld: Meld, cards: Card[]): string | null {
   for (const c of naturals) {
     if (c.rank !== rank) return `This meld is ${rank}s only.`;
   }
-  if (combined.length > 12) return "A meld cannot grow beyond 12 cards.";
+  if (combined.length > rules.maxMeldSize) {
+    return `A meld cannot grow beyond ${rules.maxMeldSize} cards.`;
+  }
   if (wilds.length > maxWilds(naturals.length)) {
     return `Too many wild cards for ${naturals.length} naturals (max ${maxWilds(naturals.length)}).`;
   }
   return null;
+}
+
+/** Convenience for tests and one-off checks that want the house rules. */
+export function defaultRules(): GameRules {
+  return { ...DEFAULT_RULES, boardThresholds: [...DEFAULT_RULES.boardThresholds] };
 }

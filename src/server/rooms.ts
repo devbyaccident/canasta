@@ -7,7 +7,8 @@
 // as partner.
 
 import { randomId } from "../shared/util.ts";
-import type { PairingProposal, Room, SeatInfo } from "../shared/types.ts";
+import type { GameRules, PairingProposal, Room, SeatInfo } from "../shared/types.ts";
+import { normalizeRules } from "../shared/rules/rules.ts";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -24,7 +25,7 @@ export function makeCode(): string {
   return code;
 }
 
-export function createRoom(maxPlayers: 4 | 6): Room {
+export function createRoom(maxPlayers: 4 | 6, rules?: Partial<GameRules>): Room {
   const now = Date.now();
   return {
     id: randomId(),
@@ -32,6 +33,7 @@ export function createRoom(maxPlayers: 4 | 6): Room {
     hostSeat: 0,
     seats: Array.from({ length: maxPlayers }, () => null),
     maxPlayers,
+    rules: normalizeRules(rules).rules,
     phase: "lobby",
     pairing: [],
     teams: [],
@@ -180,17 +182,31 @@ export function autoPair(room: Room): void {
 export function buildTeams(room: Room): number[][] | string {
   const seats = room.seats.map((s, i) => (s ? i : -1)).filter((i) => i >= 0);
   if (seats.length !== room.maxPlayers) return "All seats must be filled before starting.";
+  const isBot = (seat: number) => room.seats[seat]?.isBot === true;
   const teams: number[][] = [];
   const seen = new Set<number>();
   for (const seat of seats) {
     if (seen.has(seat)) continue;
     const partner = partnerOf(room, seat);
-    if (partner === null) {
+    if (partner !== null && !seen.has(partner)) {
+      teams.push([seat, partner]);
+      seen.add(seat);
+      seen.add(partner);
+      continue;
+    }
+    // Short-handed start (the server filled empty seats with bots): pair with
+    // the nearest free seat, preferring another bot so a lone human does not
+    // get two robot partners while bots team up with each other.
+    const free = seats.filter((s) => !seen.has(s) && s !== seat);
+    const mate = isBot(seat)
+      ? (free.find((s) => isBot(s)) ?? free[0])
+      : (free.find((s) => !isBot(s)) ?? free[0]);
+    if (mate === undefined) {
       return `${room.seats[seat]!.name} has not been paired with anyone.`;
     }
-    teams.push([seat, partner]);
+    teams.push([seat, mate]);
     seen.add(seat);
-    seen.add(partner);
+    seen.add(mate);
   }
   return teams;
 }

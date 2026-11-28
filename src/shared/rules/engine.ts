@@ -23,6 +23,7 @@ import type {
   Card,
   ClientAction,
   GameState,
+  GameRules,
   GameView,
   Meld,
   PlayerState,
@@ -32,18 +33,17 @@ import type {
 } from "../types.ts";
 import { clone, randomId } from "../util.ts";
 import { meldPoints, scoreRound } from "./score.ts";
+import { DEFAULT_RULES } from "./rules.ts";
 import {
   boardThreshold,
   canastaTarget,
   isCanasta,
-  MIN_NATURAL_PER_MELD,
   validateAddToMeld,
   validateMeldShape,
   validateOpeningMeld,
 } from "./validate.ts";
 
-export const HAND_SIZE = 11;
-export const DEFAULT_TARGET = 2000;
+export { DEFAULT_RULES };
 /**
  * Hard safety cap on consecutive red-3 replacement draws, to avoid a
  * pathological loop if the deck were ever malformed.
@@ -62,7 +62,8 @@ export interface NewGameOptions {
   names: string[];
   /** teams[i] is the list of seat numbers on team i. */
   teams: number[][];
-  targetScore?: number;
+  /** Room rules; anything omitted falls back to the house rules. */
+  rules?: Partial<GameRules>;
   seed?: number;
   /** Test hook: pre-shuffled deck, top = last element. */
   deck?: Card[];
@@ -82,7 +83,7 @@ export function createGame(opts: NewGameOptions): GameState {
     roundId: randomId(),
     phase: "playing",
     round: 1,
-    targetScore: opts.targetScore ?? DEFAULT_TARGET,
+    rules: { ...DEFAULT_RULES, ...(opts.rules ?? {}) },
     seats: opts.names.map((n, i) => makePlayer(i, n)),
     teams: Array.from({ length: teamCount }, (_, i) => makeTeam(i)),
     seatTeams,
@@ -119,7 +120,7 @@ function dealRound(game: GameState, seed: number, deck?: Card[]): void {
   game.wentOutSeat = null;
   game.scores = null;
 
-  for (let i = 0; i < HAND_SIZE; i++) {
+  for (let i = 0; i < game.rules.handSize; i++) {
     for (const p of players) {
       const c = cards.pop();
       if (!c) break;
@@ -192,7 +193,9 @@ function nextSeat(game: GameState): number {
   let n = game.currentSeat;
   for (let i = 0; i < count; i++) {
     n = (n + 1) % count;
-    if (game.seats[n]?.connected) return n;
+    // A bot is always "present" even though it has no connection.
+    const seat = game.seats[n];
+    if (seat && (seat.connected || seat.isBot)) return n;
   }
   return (game.currentSeat + 1) % count;
 }
@@ -235,7 +238,7 @@ export function canUseTopCard(game: GameState, seat: number, top: Card): boolean
   if (team.melds.some((m) => m.rank === top.rank)) return true;
   const player = game.seats[seat];
   if (!player) return false;
-  return countRank(player.hand, top.rank) >= MIN_NATURAL_PER_MELD;
+  return countRank(player.hand, top.rank) >= game.rules.minNaturals;
 }
 
 /** Natural cards of `rank` plus the wilds available to pair with them. */
@@ -297,6 +300,8 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
       return doDiscard(game, seat, action.cardId);
     case "go-out":
       return goOut(game, seat);
+    case "pass":
+      return passTurn(game, seat);
   }
 }
 
@@ -383,12 +388,12 @@ function placeMeld(
   if (meldId === null) {
     const already = team.melds.some((m) => m.rank === rank);
     if (already) return `Your team already has a ${rank} meld; add to it instead.`;
-    const shapeErr = validateMeldShape(rank, cards);
+    const shapeErr = validateMeldShape(game.rules, rank, cards);
     if (shapeErr) return shapeErr;
   } else {
     if (!existingMeld) return "That meld is not on your team's table.";
     if (existingMeld.rank !== rank) return `That meld is ${existingMeld.rank}s.`;
-    const addErr = validateAddToMeld(existingMeld, cards);
+    const addErr = validateAddToMeld(game.rules, existingMeld, cards);
     if (addErr) return addErr;
   }
 
@@ -401,19 +406,19 @@ function placeMeld(
       id: randomId(),
       rank,
       cards: sortMeld(cards),
-      canasta: isCanasta({ cards }),
+      canasta: isCanasta(game.rules, { cards }),
       closed: true,
     });
   } else {
     existingMeld!.cards = sortMeld([...existingMeld!.cards, ...cards]);
-    existingMeld!.canasta = existingMeld!.cards.length >= canastaTarget(existingMeld!.rank);
+    existingMeld!.canasta = existingMeld!.cards.length >= canastaTarget(game.rules, existingMeld!.rank);
   }
   team.meldValue = meldPoints(team.melds);
   const rollback = (): string => {
     if (meldId === null) team.melds.pop();
     else if (existingMeld) {
       existingMeld.cards = previousCards!;
-      existingMeld.canasta = previousCards!.length >= canastaTarget(existingMeld.rank);
+      existingMeld.canasta = previousCards!.length >= canastaTarget(game.rules, existingMeld.rank);
     }
     team.meldValue = previousMeldValue;
     return "";
@@ -422,13 +427,13 @@ function placeMeld(
   // Before the team is on the board, everything it has laid down so far must
   // add up to its threshold. Checked once the whole meld is staged so several
   // melds can be laid in the same turn to reach it.
-  if (!team.onBoard && team.meldValue < boardThreshold(team.score)) {
+  if (!team.onBoard && team.meldValue < boardThreshold(game.rules, team.score)) {
     const total = team.meldValue;
     rollback();
-    return `Your team needs ${boardThreshold(team.score)} points on the table to get on the board (that would be ${total}). Try melding more cards this turn.`;
+    return `Your team needs ${boardThreshold(game.rules, team.score)} points on the table to get on the board (that would be ${total}). Try melding more cards this turn.`;
   }
 
-  if (team.meldValue >= boardThreshold(team.score)) team.onBoard = true;
+  if (team.meldValue >= boardThreshold(game.rules, team.score)) team.onBoard = true;
 
   for (const c of cards) {
     player.hand = player.hand.filter((h) => h.id !== c.id);
@@ -472,7 +477,7 @@ export function gameFromView(view: GameView, hand: Card[], seat: number): GameSt
     roundId: view.roundId,
     phase: "playing",
     round: view.round,
-    targetScore: 0,
+    rules: view.rules ?? DEFAULT_RULES,
     seats: view.seatCounts.map((_: number, i: number) => (i === seat ? { seat, name: "", hand, heldWilds: [], connected: true, disconnectedAt: null } : null)),
     teams: Array.from({ length: teams }, (_, i) => ({
       index: i,
@@ -539,7 +544,7 @@ export function bestMove(
   const candidates: Array<{ rank: Rank; meldId: string | null; cards: Card[]; score: number }> = [];
   const addRank = (rank: Rank, cards: Card[], meldId: string | null, wilds: Card[]): void => {
     const wildCount = wilds.length;
-    for (let n = cards.length; n >= Math.max(MIN_NATURAL_PER_MELD, wildCount + 1); n--) {
+    for (let n = cards.length; n >= Math.max(game.rules.minNaturals, wildCount + 1); n--) {
       const trial = [...cards.slice(0, n), ...wilds];
       candidates.push({ rank, meldId, cards: trial, score: trial.reduce((a, c) => a + cardValue(c), 0) });
     }
@@ -658,7 +663,7 @@ export function hasLegalMeld(game: GameState, seat: number): boolean {
     // is still a legal first step: the engine lets the same turn add more.
     for (const order of wildOrders) {
       for (let w = 0; w <= order.length; w++) {
-        for (let n = Math.min(cards.length, 12); n >= Math.max(MIN_NATURAL_PER_MELD, w + 1); n--) {
+        for (let n = Math.min(cards.length, game.rules.maxMeldSize); n >= Math.max(game.rules.minNaturals, w + 1); n--) {
           const ids = [...cards.slice(0, n).map((c) => c.id), ...order.slice(0, w).map((c) => c.id)];
           const res = applyAction(structuredClone(game), seat, { type: "meld", meldId: null, rank, cardIds: ids });
           if (res.ok) return true;
@@ -676,6 +681,15 @@ function doDiscard(game: GameState, seat: number, cardId: string): string | null
   const card = player.hand.find((c) => c.id === cardId);
   if (!card) return "That card is not in your hand.";
   if (isRedThree(card)) return "Red threes are scored, not discarded.";
+  // The last card is only a legal discard when it goes out: check that first,
+  // otherwise a player whose only play is to keep the card gets told to meld
+  // (impossible) instead of being told they cannot go out yet.
+  if (player.hand.length === 1) {
+    const team = teamOf(game, seat);
+    if (!team.melds.some((m) => m.canasta)) {
+      return "You cannot discard your last card yet: your team needs a canasta before you can go out.";
+    }
+  }
   if (game.drewFromStock && !game.meldedThisTurn && hasLegalMeld(game, seat)) {
     return "After drawing from the stock you must place a meld (new or onto an existing one) before discarding.";
   }
@@ -689,6 +703,27 @@ function doDiscard(game: GameState, seat: number, cardId: string): string | null
     return goOut(game, seat);
   }
   endTurn(game, `Seat ${seat + 1} discarded ${cardLabel(card)}.`);
+  return null;
+}
+
+/**
+ * Skip the discard. A player only ever gets here holding their last card,
+ * which cannot be thrown while the team still needs a canasta — the standard
+ * "you must keep a card" squeeze. Passing keeps the game moving without
+ * letting anyone dodge the meld rule.
+ */
+function passTurn(game: GameState, seat: number): string | null {
+  if (game.stage !== "mustMeldOrDiscard") return "Draw a card first.";
+  const player = game.seats[seat]!;
+  if (player.hand.length !== 1) return "You can only pass when holding your last card.";
+  const team = teamOf(game, seat);
+  if (team.melds.some((m) => m.canasta)) {
+    return "Your team has a canasta — discard the last card to go out.";
+  }
+  if (game.drewFromStock && !game.meldedThisTurn && hasLegalMeld(game, seat)) {
+    return "You must meld before passing.";
+  }
+  endTurn(game, `Seat ${seat + 1} had to keep ${cardLabel(player.hand[0]!)}.`);
   return null;
 }
 
@@ -714,6 +749,7 @@ function endRound(game: GameState, wentOutSeat: number | null): void {
       : null,
   );
   const result = scoreRound({
+    rules: game.rules,
     seats,
     teams: game.teams,
     wentOutSeat: wentOutSeat ?? -1,
@@ -730,7 +766,7 @@ function endRound(game: GameState, wentOutSeat: number | null): void {
   game.meldedThisTurn = false;
   game.mustMeldAfterDraw = false;
 
-  const winner = game.teams.find((t) => t.score >= game.targetScore);
+  const winner = game.teams.find((t) => t.score >= game.rules.targetScore);
   if (winner) {
     game.phase = "gameOver";
     game.lastAction = `Game over — Team ${winner.index + 1} wins with ${winner.score} points.`;

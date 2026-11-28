@@ -9,6 +9,8 @@ import type { ClientMessage, ServerMessage } from "../shared/protocol.ts";
 import { encode } from "../shared/protocol.ts";
 import type { Room } from "../shared/types.ts";
 import { applyAction, createGame, startNextRound } from "../shared/rules/engine.ts";
+import { normalizeRules } from "../shared/rules/rules.ts";
+import { playBotTurn } from "./bots.ts";
 import { buildClientView } from "../shared/view.ts";
 import { Store } from "./persistence.ts";
 import {
@@ -175,7 +177,7 @@ export class Hub {
 
     switch (msg.t) {
       case "create-room": {
-        const room = createRoom(msg.maxPlayers === 6 ? 6 : 4);
+        const room = createRoom(msg.maxPlayers === 6 ? 6 : 4, msg.rules);
         const info = seatPlayer(room, msg.name);
         if (typeof info === "string") {
           this.error(conn, info);
@@ -185,6 +187,23 @@ export class Hub {
         this.persist(room);
         this.enter(conn, room, info.seat, info.token);
         this.broadcast(room);
+        return;
+      }
+
+      case "set-rules": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        if (ctx.seat !== ctx.room.hostSeat) {
+          this.error(conn, "Only the host can change the rules.");
+          return;
+        }
+        if (ctx.room.phase !== "lobby") {
+          this.error(conn, "The rules are locked once the game starts.");
+          return;
+        }
+        ctx.room.rules = normalizeRules(msg.rules).rules;
+        this.persist(ctx.room);
+        this.broadcast(ctx.room);
         return;
       }
 
@@ -266,22 +285,45 @@ export class Hub {
           this.error(conn, "The game has already started.");
           return;
         }
+        if (ctx.room.seats.filter((s) => s !== null).length < 2) {
+          this.error(conn, "At least two players are needed.");
+          return;
+        }
+        // Empty seats become bots so the host can test short-handed.
+        for (const [seat, info] of ctx.room.seats.entries()) {
+          if (info) continue;
+          ctx.room.seats[seat] = {
+            seat,
+            name: `Bot ${seat + 1}`,
+            token: "",
+            joinedAt: Date.now(),
+            connected: false,
+            lastSeen: Date.now(),
+            isBot: true,
+          };
+        }
         const teams = buildTeams(ctx.room);
         if (typeof teams === "string") {
           this.error(conn, teams);
           return;
         }
         const names = ctx.room.seats.map((s) => s?.name ?? "");
-        if (names.some((n) => n === "")) {
-          this.error(conn, "All seats must be filled before starting.");
-          return;
-        }
         ctx.room.teams = teams;
         ctx.room.phase = "playing";
-        ctx.room.game = createGame({ names, teams });
+        ctx.room.game = createGame({ names, teams, rules: ctx.room.rules });
+        // The engine tracks turn order by seat; bots must stay "present" even
+        // though they have no connection, or a bot hands the turn to itself.
+        for (const [seat, bot] of ctx.room.seats.entries()) {
+          const player = ctx.room.game.seats[seat];
+          if (bot?.isBot && player) {
+            player.isBot = true;
+            player.connected = false;
+          }
+        }
         this.persist(ctx.room);
         this.broadcast(ctx.room);
         await this.turnChanged(ctx.room);
+        this.driveBots(ctx.room);
         return;
       }
 
@@ -304,6 +346,7 @@ export class Hub {
         this.persist(ctx.room);
         this.broadcast(ctx.room);
         await this.turnChanged(ctx.room);
+        this.driveBots(ctx.room);
         return;
       }
 
@@ -322,6 +365,7 @@ export class Hub {
           this.persist(ctx.room);
           this.broadcast(ctx.room);
           await this.turnChanged(ctx.room);
+          this.driveBots(ctx.room);
         } else if (game.phase === "gameOver") {
           ctx.room.phase = "gameOver";
           this.persist(ctx.room);
@@ -428,12 +472,34 @@ export class Hub {
   }
 
   /** Push "your turn" to the seat whose turn it now is, if any. */
+  /**
+   * Let bot seats play until the turn reaches a human (or the round ends).
+   * Kept out of the engine so the rules stay a pure state machine. Each step
+   * is broadcast so the table animates rather than jumping.
+   */
+  driveBots(room: Room): void {
+    const tick = () => {
+      const game = room.game;
+      if (!game || room.phase !== "playing" || game.phase !== "playing") return;
+      const seat = game.currentSeat;
+      if (!game.seats[seat]?.isBot) return;
+      const next = playBotTurn(game, seat);
+      if (!next) return;
+      room.game = next;
+      if (next.phase !== "playing") room.phase = next.phase;
+      this.persist(room);
+      this.broadcast(room);
+      setTimeout(tick, 400);
+    };
+    setTimeout(tick, 400);
+  }
+
   async turnChanged(room: Room): Promise<void> {
     const game = room.game;
     if (!game || game.phase !== "playing") return;
     const seat = game.currentSeat;
     const info = room.seats[seat];
-    if (!info || info.connected) return; // no point pinging an open tab
+    if (!info || info.connected || info.isBot) return; // no point pinging an open tab
     await notifyTurn(room, seat, `${info.name}, it is your turn in room ${room.code}.`, `/game.html?room=${room.code}`);
   }
 }

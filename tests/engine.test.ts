@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDeck, cardValue, isRedThree, isWild } from "../src/shared/cards.ts";
 import type { Card, Rank } from "../src/shared/types.ts";
-import { applyAction, bestMove, createGame, gameFromView, hasLegalMeld, startNextRound } from "../src/shared/rules/engine.ts";
-import { handSize } from "../src/shared/view.ts";
-import { boardThreshold, maxWilds } from "../src/shared/rules/validate.ts";
+import { DEFAULT_RULES, applyAction, bestMove, createGame, gameFromView, hasLegalMeld, startNextRound } from "../src/shared/rules/engine.ts";
+import { buildGameView, handSize } from "../src/shared/view.ts";
+import { normalizeRules } from "../src/shared/rules/rules.ts";
+import { boardThreshold, defaultRules, maxWilds } from "../src/shared/rules/validate.ts";
 import { canastaBonuses, scoreRound } from "../src/shared/rules/score.ts";
 
 // Real deck ids (see cards.ts): red-suit deck-0 cards are "KH"/"3D",
@@ -77,10 +78,11 @@ test("card values follow the house rules", () => {
 });
 
 test("on-board thresholds rise with team score", () => {
-  assert.equal(boardThreshold(0), 60);
-  assert.equal(boardThreshold(999), 60);
-  assert.equal(boardThreshold(1000), 90);
-  assert.equal(boardThreshold(1500), 120);
+  const rules = defaultRules();
+  assert.equal(boardThreshold(rules, 0), 60);
+  assert.equal(boardThreshold(rules, 999), 60);
+  assert.equal(boardThreshold(rules, 1000), 90);
+  assert.equal(boardThreshold(rules, 1500), 120);
 });
 
 test("wild limit keeps more naturals than wilds", () => {
@@ -426,16 +428,17 @@ function meld7(rank: Rank, withWild = false): { id: string; rank: Rank; cards: C
 
 test("closing canasta 200, clean canasta 300, extra mixed canasta 100", () => {
   // First canasta laid is "closing": 200 (300 if entirely real cards).
-  assert.equal(canastaBonuses([meld7("K", true)]), 200);
-  assert.equal(canastaBonuses([meld7("K")]), 300);
+  assert.equal(canastaBonuses(defaultRules(), [meld7("K", true)]), 200);
+  assert.equal(canastaBonuses(defaultRules(), [meld7("K")]), 300);
   // Later canastas: a clean one is still 300, a mixed one 100.
-  assert.equal(canastaBonuses([meld7("K", true), meld7("9")]), 500);
-  assert.equal(canastaBonuses([meld7("K"), meld7("9", true)]), 500);
-  assert.equal(canastaBonuses([meld7("K", true), meld7("9", true)]), 300);
+  assert.equal(canastaBonuses(defaultRules(), [meld7("K", true), meld7("9")]), 500);
+  assert.equal(canastaBonuses(defaultRules(), [meld7("K"), meld7("9", true)]), 500);
+  assert.equal(canastaBonuses(defaultRules(), [meld7("K", true), meld7("9", true)]), 300);
 });
 
 test("hand penalties and red three bonus are applied", () => {
   const result = scoreRound({
+    rules: defaultRules(),
     seats: [
       { seat: 0, name: "A", hand: [card("K♠"), card("9♣")], teamIndex: 0 },
       { seat: 1, name: "B", hand: [], teamIndex: 1 },
@@ -454,6 +457,7 @@ test("hand penalties and red three bonus are applied", () => {
   assert.equal(b.total, 100); // going-out bonus
 
   const withAce = scoreRound({
+    rules: defaultRules(),
     seats: [
       { seat: 0, name: "A", hand: [], teamIndex: 0 },
       { seat: 1, name: "B", hand: [card("A♠")], teamIndex: 1 },
@@ -477,4 +481,145 @@ test("startNextRound keeps scores and increments round", () => {
   assert.equal(next.teams[0]!.score, 120);
   assert.equal(next.phase, "playing");
   assert.equal(next.stage, "mustDraw");
+});
+// ---------------------------------------------------------------------------
+// Per-room rules
+// ---------------------------------------------------------------------------
+
+test("rules: hand size decides the deal and the seat counts", () => {
+  const game = newGame({ rules: { handSize: 10 } });
+  assert.equal(game.rules.handSize, 10);
+  for (const seat of game.seats) assert.equal(seat?.hand.length, 10);
+  const view = buildGameView(game);
+  assert.equal(view.seatCounts[0], 10);
+  assert.equal(view.rules.handSize, 10);
+});
+
+test("rules: a lower target ends the game sooner", () => {
+  const done = (targetScore: number) => {
+    const game = newGame({ rules: { targetScore } });
+    // Strip both hands so the round scores just the bonuses: team 0 goes out
+    // with a canasta, team 1 holds nothing.
+    for (const seat of game.seats) if (seat) seat.hand = [];
+    game.teams[0]!.melds.push({
+      id: "m1",
+      rank: "K",
+      cards: [card("K♠"), card("K♥"), card("K♦"), card("K♣"), card("K♠", 1), card("K♥", 1), card("K♦", 1)],
+      canasta: true,
+      closed: true,
+    } as never);
+    game.currentSeat = 0;
+    game.stage = "mustMeldOrDiscard";
+    game.mustMeldAfterDraw = true;
+    const res = applyAction(game, 0, { type: "go-out" });
+    assert.equal(res.ok, true, res.error);
+    return res.state!.phase;
+  };
+  // A clean canasta (300) plus going out (100) beats a 300 target but not 2000.
+  assert.equal(done(300), "gameOver");
+  assert.equal(done(2000), "roundOver");
+});
+
+test("rules: a custom closing-canasta bonus is what scores", () => {
+  const rules = { ...defaultRules(), closingCanasta: 250 };
+  assert.equal(canastaBonuses(rules, [meld7("K", true)]), 250);
+  assert.equal(canastaBonuses(rules, [meld7("K", true), meld7("9", true)]), 350);
+});
+
+test("rules: a lower opening threshold accepts a smaller opening", () => {
+  const rules = { ...defaultRules(), boardThresholds: [30, 60, 90] as [number, number, number] };
+  const meld = (cards: Card[], rank: Rank) => {
+    const game = meldTurn(cards);
+    game.rules = rules;
+    return act(game, 0, {
+      type: "meld",
+      meldId: null,
+      rank,
+      cardIds: game.seats[0]!.hand.filter((c) => c.rank === rank).map((c) => c.id),
+    });
+  };
+  // Three 8s = 30: exactly the threshold, so it opens. Under the house rules
+  // the same meld is 30 short.
+  const small = meld([card("8♠"), card("8♥"), card("8♦"), card("9♠")], "8");
+  assert.equal(small.ok, true, small.error);
+  assert.equal(small.state?.teams[0]!.onBoard, true);
+
+  // 25 is still below 30.
+  const tooSmall = meld([card("5♠"), card("5♥"), card("5♦"), card("5♣"), card("9♠")], "5");
+  assert.equal(tooSmall.ok, false);
+  assert.match(String(tooSmall.error), /30 points/);
+});
+
+test("rules: canasta size decides when a meld becomes a canasta", () => {
+  const game = meldTurn([card("8♠"), card("8♥"), card("8♦"), card("8♣"), card("8♠", 1)]);
+  game.teams[0]!.onBoard = true;
+  game.rules = { ...defaultRules(), canastaSize: 5 };
+  const res = act(game, 0, {
+    type: "meld",
+    meldId: null,
+    rank: "8",
+    cardIds: game.seats[0]!.hand.filter((c) => c.rank === "8").map((c) => c.id),
+  });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.state?.teams[0]!.melds[0]!.canasta, true);
+});
+
+test("rules: a smaller meld size cap is enforced", () => {
+  const game = meldTurn([card("8♠"), card("8♥"), card("8♦"), card("8♣"), card("8♠", 1), card("8♥", 1), card("8♦", 1), card("8♣", 1)]);
+  game.teams[0]!.onBoard = true;
+  game.rules = { ...defaultRules(), maxMeldSize: 7 };
+  const res = act(game, 0, {
+    type: "meld",
+    meldId: null,
+    rank: "8",
+    cardIds: game.seats[0]!.hand.filter((c) => c.rank === "8").map((c) => c.id),
+  });
+  assert.equal(res.ok, false);
+  assert.match(String(res.error), /beyond 7/);
+});
+
+test("normalizeRules clamps bad input and reports each fix", () => {
+  const { rules, notes } = normalizeRules({
+    targetScore: 99999,
+    handSize: "abc",
+    boardThresholds: [120, 60, 40],
+    canastaSize: 0,
+    minNaturals: 99,
+  });
+  assert.equal(rules.targetScore, 10000);
+  assert.equal(rules.handSize, DEFAULT_RULES.handSize);
+  assert.deepEqual(rules.boardThresholds, [120, 120, 120]);
+  assert.equal(rules.canastaSize, 5);
+  assert.equal(rules.minNaturals, 5);
+  assert.ok(notes.length >= 4);
+  // Empty input is exactly the house rules.
+  assert.deepEqual(normalizeRules(undefined).rules, DEFAULT_RULES);
+  assert.deepEqual(normalizeRules({}).rules, DEFAULT_RULES);
+});
+
+test("a player holding their last card passes instead of being stuck", () => {
+  const game = meldTurn([card("8♠")]);
+  // Team has melds but no canasta yet.
+  game.teams[0]!.onBoard = true;
+  game.teams[0]!.melds.push({ id: "m1", rank: "Q", cards: [card("Q♠"), card("Q♥"), card("Q♦")], canasta: false, closed: true } as never);
+  const bad = act(game, 0, { type: "discard", cardId: game.seats[0]!.hand[0]!.id });
+  assert.equal(bad.ok, false);
+  assert.match(String(bad.error), /canasta/);
+  const pass = act(game, 0, { type: "pass" });
+  assert.equal(pass.ok, true, pass.error);
+  assert.equal(pass.state?.currentSeat, 1);
+  assert.equal(pass.state?.seats[0]!.hand.length, 1);
+});
+
+test("passing is refused when the team has a canasta", () => {
+  const game = meldTurn([card("8♠")]);
+  game.teams[0]!.melds.push({
+    id: "m1",
+    rank: "Q",
+    canasta: true,
+    closed: true,
+    cards: [card("Q♠"), card("Q♥"), card("Q♦"), card("Q♣"), card("Q♠", 1), card("Q♥", 1), card("Q♦", 1)],
+  } as never);
+  const pass = act(game, 0, { type: "pass" });
+  assert.equal(pass.ok, false);
 });

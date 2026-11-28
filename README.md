@@ -80,6 +80,34 @@ tab is closed. Expired subscriptions are dropped automatically.
 - **Going out** needs at least one canasta on the team's table. The round also
   ends when the stock runs out.
 - The game ends when a team reaches **2000** points.
+- Holding only your last card before the team has a canasta? The turn passes
+  instead of leaving the player stuck.
+
+The numbers above are the defaults. The host can change them per room:
+
+| Setting | Default | Range |
+|---|---|---|
+| Game target | 2000 | 500–10000 |
+| Cards per hand | 11 | 7–15 |
+| Opens at (under 1000 / 1000–1499 / 1500+) | 60 / 90 / 120 | 10–200 / 30–300 / 50–400 |
+| Clean / first / further canasta | 300 / 200 / 100 | 0–1000 |
+| Red three | 100 | 0–500 |
+| Going out | 100 | 0–500 |
+| Naturals per meld | 3 | 2–5 |
+| Meld size cap | 12 | 7–15 |
+| Canasta size | 7 | 5–9 |
+
+Card values and the black-3 pile block are fixed. Your choices are remembered
+in the browser ("Remember these as my defaults"), and the host can still edit
+them in the lobby until the cards are dealt. Everyone in the room sees the
+room's rules in the lobby and in the in-game help sheet.
+
+### Testing with bots
+
+The host can start a room before every seat is filled: **Start with bots…**
+fills the empty seats with simple bots that draw, meld when they can and
+discard. Two real players are enough. Bots never pick up the pile unless the
+engine says the top card is usable.
 
 ## Development
 

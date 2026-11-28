@@ -131,6 +131,7 @@ function render() {
 
   $("#round").textContent = `Round ${g.round}`;
   $("#log").textContent = g.lastAction ?? "";
+  renderRuleFacts(g);
 
   // Opponents ring.
   renderOpponents(g, mySeat);
@@ -297,6 +298,25 @@ function button(label, primary = false) {
   b.textContent = label;
   if (primary) b.className = "primary";
   return b;
+}
+
+/** The help sheet and a small header note follow the room's own rules. */
+function renderRuleFacts(g) {
+  const r = g.rules;
+  if (!r) return;
+  const text = (id, value) => {
+    const el = $(id);
+    if (el) el.textContent = String(value);
+  };
+  text("#rule-open", r.boardThresholds.join("/"));
+  text("#rule-naturals", r.minNaturals);
+  text("#rule-canasta", r.canastaSize);
+  text("#rule-clean", r.cleanCanasta);
+  text("#rule-closing", r.closingCanasta);
+  text("#rule-mixed", r.mixedCanasta);
+  text("#rule-out", r.goingOutBonus);
+  text("#rule-red3", r.redThreeBonus);
+  text("#rule-target", r.targetScore);
 }
 
 function renderOpponents(g, mySeat) {

@@ -86,10 +86,29 @@ test("withdrawing a pick is allowed until cards are dealt", () => {
   assert.equal(pickOf(room, 0), null);
 });
 
-test("buildTeams refuses unpaired players", () => {
+test("buildTeams falls back to an unpicked seat only when it can complete", () => {
+  // One mutual pair plus a host who never picked: everyone still gets a
+  // partner to pair with, in seat order.
   const room = roomOf(4);
   pair(room, 0, 2);
-  assert.match(String(buildTeams(room)), /not been paired/);
+  assert.deepEqual(buildTeams(room), [[0, 2], [1, 3]]);
+});
+
+test("buildTeams pairs humans with each other before bots", () => {
+  const room = roomOf(4);
+  // Seats 2 and 3 are bots (short-handed start), nobody picked anyone.
+  for (const seat of [2, 3]) room.seats[seat]!.isBot = true;
+  assert.deepEqual(buildTeams(room), [[0, 1], [2, 3]]);
+});
+
+test("six seats with two bots form three teams including the bots", () => {
+  const room = roomOf(6);
+  for (const seat of [4, 5]) room.seats[seat]!.isBot = true;
+  autoPair(room);
+  const teams = buildTeams(room) as number[][];
+  assert.equal(teams.length, 3);
+  assert.deepEqual(teams.flat().sort(), [0, 1, 2, 3, 4, 5]);
+  assert.ok(teams.some((t) => t.includes(4)), "a bot is on a team");
 });
 
 test("four players form two teams of two", () => {

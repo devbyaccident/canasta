@@ -1,6 +1,31 @@
 // Core domain types shared by the rules engine, server and client.
 // Everything in this file is plain data so it can be serialised to JSON.
 
+export interface GameRules {
+  /** Score a team must reach to win the game. */
+  targetScore: number;
+  /** Cards dealt to each player at the start of a round. */
+  handSize: number;
+  /** Points a team must lay to get on the board, by score band. */
+  boardThresholds: [number, number, number];
+  /** Bonus for a canasta with no wild cards. */
+  cleanCanasta: number;
+  /** Bonus for the first (closing) canasta a team lays. */
+  closingCanasta: number;
+  /** Bonus for any further canasta. */
+  mixedCanasta: number;
+  /** Points for each red 3 flipped. */
+  redThreeBonus: number;
+  /** Bonus for going out. */
+  goingOutBonus: number;
+  /** Naturals required at the bottom of a fresh meld. */
+  minNaturals: number;
+  /** Most cards a single meld may hold. */
+  maxMeldSize: number;
+  /** Cards in a meld for it to count as a canasta. */
+  canastaSize: number;
+}
+
 export type Suit = "S" | "H" | "D" | "C";
 /** Jokers use the pseudo-suit "J". */
 export type CardSuit = Suit | "J";
@@ -58,6 +83,8 @@ export interface PlayerState {
   connected: boolean;
   /** Epoch ms when the player last disconnected, or null. */
   disconnectedAt: number | null;
+  /** True for a seat filled by the server so short-handed test games can run. */
+  isBot?: boolean;
 }
 
 export interface RoundScoreLine {
@@ -76,7 +103,7 @@ export interface GameState {
   roundId: string;
   phase: Phase;
   round: number;
-  targetScore: number;
+  rules: GameRules;
   seats: Array<PlayerState | null>;
   teams: TeamState[];
   /** Deck; top is the last element. */
@@ -112,7 +139,12 @@ export type ClientAction =
   | { type: "draw-discard" }
   | { type: "meld"; meldId: string | null; rank: Rank; cardIds: string[] }
   | { type: "discard"; cardId: string }
-  | { type: "go-out" };
+  | { type: "go-out" }
+  /**
+   * End the turn with no discard. Only legal while holding a single card the
+   * player cannot lay: otherwise the normal meld/discard flow applies.
+   */
+  | { type: "pass" };
 
 export interface ActionResult {
   ok: boolean;
@@ -134,6 +166,8 @@ export interface Room {
   hostSeat: number;
   seats: Array<SeatInfo | null>;
   maxPlayers: 4 | 6;
+  /** Chosen by the host at creation and editable until the game starts. */
+  rules: GameRules;
   phase: Phase;
   pairing: PairingProposal[];
   teams: Array<number[]>;
@@ -149,6 +183,8 @@ export interface SeatInfo {
   joinedAt: number;
   connected: boolean;
   lastSeen: number;
+  /** True when the server filled this seat so a short-handed test game can run. */
+  isBot?: boolean;
 }
 
 export interface ClientView {
@@ -166,8 +202,9 @@ export interface RoomView {
   code: string;
   hostSeat: number;
   maxPlayers: number;
+  rules: GameRules;
   phase: Phase;
-  seats: Array<{ seat: number; name: string; connected: boolean } | null>;
+  seats: Array<{ seat: number; name: string; connected: boolean; isBot: boolean } | null>;
   /** Accepted pairs, shown with names once both players have picked each other. */
   pairing: PairingProposal[];
   teams: Array<number[]>;
@@ -183,6 +220,8 @@ export interface GameView {
   roundId: string;
   phase: Phase;
   round: number;
+  /** The room's rules, so the table can show the real numbers. */
+  rules: GameRules;
   currentSeat: number;
   stage: TurnStage;
   pendingRedThreeDraw: number;

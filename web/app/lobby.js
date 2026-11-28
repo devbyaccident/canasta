@@ -1,6 +1,8 @@
 import { savedName, saveName, savedToken, clearToken, toast } from "./net.js";
 import { onState, socket } from "./session.js";
 import { enablePush, registerServiceWorker, showInstallHint } from "./push.js";
+import { loadRules, saveRules, DEFAULT_RULES } from "./rules.js";
+import { mountRuleFields, describeRules } from "./rules-form.js";
 
 const params = new URLSearchParams(location.search);
 const inviteCode = (params.get("room") || "").toUpperCase();
@@ -11,9 +13,13 @@ const net = socket();
 
 let attemptedResume = false;
 let leaving = false;
+let createForm = null;
+let lobbyForm = null;
+let lobbyRulesSignature = "";
 
 function boot() {
   $("#name").value = savedName();
+  createForm = mountRuleFields($("#rules-fields"), loadRules());
   if (inviteCode) {
     $("#code").value = inviteCode;
   }
@@ -67,8 +73,15 @@ $("#create").addEventListener("click", async () => {
   const name = commitName();
   if (!name) return;
   const max = Number($("input[name=size]:checked")?.value ?? 4);
+  const rules = createForm?.read() ?? loadRules();
+  if ($("#rules-save").checked) saveRules(rules);
   await net.ready();
-  net.send({ t: "create-room", name, maxPlayers: max });
+  net.send({ t: "create-room", name, maxPlayers: max, rules });
+});
+
+$("#rules-reset").addEventListener("click", () => {
+  createForm?.set(DEFAULT_RULES);
+  $("#rules-save").checked = true;
 });
 
 $("#join").addEventListener("click", async () => {
@@ -97,6 +110,15 @@ $("#withdraw").addEventListener("click", () => net.send({ t: "withdraw-pick" }))
 $("#auto-pair").addEventListener("click", () => net.send({ t: "auto-pair" }));
 $("#start").addEventListener("click", async () => {
   await requestNotifications();
+  net.send({ t: "start-game" });
+});
+$("#start-bots").addEventListener("click", () => {
+  const room = view.room;
+  if (!room) return;
+  const bots = room.seats.filter((s) => !s).length;
+  if (!confirm(`Start with ${bots} bot${bots === 1 ? "" : "s"} filling the empty seats?\n\nBots play a simple game so you can try yours out.`)) {
+    return;
+  }
   net.send({ t: "start-game" });
 });
 $("#notify").addEventListener("click", () => requestNotifications());
@@ -193,6 +215,9 @@ function render() {
   $("#withdraw").hidden = room.myPick === null || room.myPartner !== null;
   $("#auto-pair").hidden = !isHost;
   $("#start").hidden = !isHost;
+  $("#start-bots").hidden = !isHost || ready || filled < 2;
+
+  renderLobbyRules(isHost);
 
   const teamsReady = room.seats.every(
     (s, i) => !s || room.pairing.some((p) => p.fromSeat === i || p.toSeat === i),
@@ -208,3 +233,40 @@ function render() {
 showInstallHint($("#install-hint"));
 void registerServiceWorker();
 boot();
+/** The lobby's rules panel: editable for the host, a summary for everyone. */
+function renderLobbyRules(isHost) {
+  const room = view.room;
+  const panel = $("#lobby-rules");
+  if (!room?.rules) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const summary = describeRules(room.rules);
+  panel.querySelector("summary").textContent = `Game rules — ${summary}`;
+  $("#rules-readonly").hidden = isHost;
+  $("#rules-readonly").textContent = isHost ? "" : summary;
+
+  const fields = $("#lobby-rules-fields");
+  if (!isHost) {
+    fields.hidden = true;
+    return;
+  }
+  fields.hidden = false;
+  // Rebuild only when the room's rules actually changed (someone else's edit
+  // or a save round-trip), so typing is never interrupted.
+  const signature = JSON.stringify(room.rules);
+  if (!lobbyForm) {
+    lobbyForm = mountRuleFields(fields, room.rules);
+    fields.addEventListener("change", () => {
+      net.send({ t: "set-rules", rules: lobbyForm.read() });
+    });
+    fields.addEventListener("input", () => {
+      clearTimeout(fields._saveTimer);
+      fields._saveTimer = setTimeout(() => net.send({ t: "set-rules", rules: lobbyForm.read() }), 600);
+    });
+  } else if (signature !== lobbyRulesSignature) {
+    lobbyForm.set(room.rules);
+  }
+  lobbyRulesSignature = signature;
+}

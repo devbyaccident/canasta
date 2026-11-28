@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/server/persistence.ts";
-import { createRoom, seatPlayer } from "../src/server/rooms.ts";
+import { buildTeams, createRoom, seatPlayer } from "../src/server/rooms.ts";
+import { playBotTurn } from "../src/server/bots.ts";
+import { createGame } from "../src/shared/rules/engine.ts";
+import { buildDeck } from "../src/shared/cards.ts";
+import { DEFAULT_RULES } from "../src/shared/rules/rules.ts";
 import { addSubscription, exportSubscriptions, initPush, notifyTurn, removeSubscriptions } from "../src/server/push.ts";
 
 async function tempDir(): Promise<string> {
@@ -87,4 +91,66 @@ test("notifying a seat without subscriptions is a no-op", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+test("room rules survive create, save and load; old saves fall back to defaults", async () => {
+  const dir = await tempDir();
+  try {
+    const store = new Store(join(dir, "rooms"));
+    await store.init();
+    const room = createRoom(4, { targetScore: 3000, handSize: 9 });
+    seatPlayer(room, "Ann");
+    await store.save(room);
+
+    const loaded = await store.loadAll();
+    assert.equal(loaded[0]!.rules.targetScore, 3000);
+    assert.equal(loaded[0]!.rules.handSize, 9);
+    assert.equal(loaded[0]!.rules.canastaSize, 7);
+
+    // A save written before rules existed: no rules key at all.
+    const legacy = JSON.parse(JSON.stringify(room));
+    delete legacy.rules;
+    await writeFile(join(dir, "rooms", `${room.id}.json`), JSON.stringify(legacy));
+    const reread = await store.loadAll();
+    assert.deepEqual(reread[0]!.rules, DEFAULT_RULES);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a bot plays its whole turn and never stalls", () => {
+  // Two humans, two bots: seat 0 draws for each bot turn and checks progress.
+  const game = createGame({ names: ["A", "B", "Bot 3", "Bot 4"], teams: [[0, 2], [1, 3]], deck: buildDeck() });
+  game.seats[0]!.isBot = true;
+  game.seats[1]!.isBot = true;
+  game.seats[2]!.isBot = true;
+  game.seats[3]!.isBot = true;
+  let state = game;
+  let turns = 0;
+  for (let i = 0; i < 400 && state.phase === "playing"; i++) {
+    const seat = state.currentSeat;
+    const next = playBotTurn(state, seat);
+    assert.ok(next, `bot at seat ${seat} could not act on turn ${i}`);
+    state = next!;
+    turns++;
+    if (state.phase === "playing") {
+      assert.notEqual(state.currentSeat, seat, "a bot turn must hand the turn on");
+    }
+  }
+  assert.ok(turns > 20, `only ${turns} bot turns ran`);
+});
+
+test("short-handed start fills empty seats with bots and deals", () => {
+  const room = createRoom(4);
+  seatPlayer(room, "Ann");
+  seatPlayer(room, "Ben");
+  for (const [seat, info] of room.seats.entries()) {
+    if (info) continue;
+    room.seats[seat] = { seat, name: `Bot ${seat + 1}`, token: "", joinedAt: 0, connected: false, lastSeen: 0, isBot: true };
+  }
+  const teams = buildTeams(room);
+  assert.ok(Array.isArray(teams), String(teams));
+  assert.deepEqual(teams, [[0, 1], [2, 3]]);
+  const game = createGame({ names: room.seats.map((s) => s!.name), teams: teams as number[][], rules: room.rules });
+  assert.equal(game.seats.length, 4);
+  for (const seat of game.seats) assert.equal(seat?.hand.length, room.rules.handSize);
 });

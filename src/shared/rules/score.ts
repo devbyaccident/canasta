@@ -1,43 +1,37 @@
 import { cardValue, isRedThree, isWild } from "../cards.ts";
-import type { Card, Meld, Rank, RoundScoreLine, TeamState } from "../types.ts";
-
-/**
- * Canasta bonuses. A "clean" canasta (no wilds, i.e. all real cards) scores
- * 300; the first canasta laid by the team ("closing") scores 200; any further
- * canasta scores 100.
- */
-export const CLEAN_CANASTA_BONUS = 300;
-export const CLOSING_CANASTA_BONUS = 200;
-export const CANASTA_BONUS = 100;
-export const RED_THREE_BONUS = 100;
-export const GOING_OUT_BONUS = 100;
-export const CONCEALED_BONUS = 100;
+import type { Card, GameRules, Meld, RoundScoreLine, TeamState } from "../types.ts";
 
 export function meldPoints(melds: Meld[]): number {
   return melds.reduce((sum, m) => sum + m.cards.reduce((s, c) => s + cardValue(c), 0), 0);
 }
 
-export function canastaBonuses(melds: Meld[]): number {
+/**
+ * Canasta bonuses from the room's rules. A "clean" canasta (no wilds, i.e.
+ * all real cards) scores rules.cleanCanasta; the first canasta laid by the
+ * team ("closing") scores rules.closingCanasta; any further canasta scores
+ * rules.mixedCanasta.
+ */
+export function canastaBonuses(rules: GameRules, melds: Meld[]): number {
   let total = 0;
   let closingAssigned = false;
   for (const meld of melds) {
     if (!meld.canasta) continue;
     const clean = !meld.cards.some(isWild);
     if (clean) {
-      total += CLEAN_CANASTA_BONUS;
+      total += rules.cleanCanasta;
     } else if (!closingAssigned) {
       closingAssigned = true;
-      total += CLOSING_CANASTA_BONUS;
+      total += rules.closingCanasta;
     } else {
-      total += CANASTA_BONUS;
+      total += rules.mixedCanasta;
     }
   }
   return total;
 }
 
-/** A card that was left in hand (or foot). Red 3s score +100 instead of their card value. */
-function handPenaltyValue(card: Card): number {
-  if (isRedThree(card)) return -RED_THREE_BONUS;
+/** A card left in hand. Red 3s score rules.redThreeBonus instead of their card value. */
+function handPenaltyValue(rules: GameRules, card: Card): number {
+  if (isRedThree(card)) return -rules.redThreeBonus;
   return -cardValue(card);
 }
 
@@ -47,6 +41,7 @@ export interface RoundResult {
 }
 
 export function scoreRound(args: {
+  rules: GameRules;
   seats: Array<{ seat: number; name: string; hand: Card[]; teamIndex: number } | null>;
   teams: TeamState[];
   wentOutSeat: number;
@@ -59,7 +54,7 @@ export function scoreRound(args: {
   for (const seat of args.seats) {
     if (!seat) continue;
     const team = args.teams[seat.teamIndex]!;
-    const penalties = seat.hand.reduce((s, c) => s + handPenaltyValue(c), 0);
+    const penalties = seat.hand.reduce((s, c) => s + handPenaltyValue(args.rules, c), 0);
     lines.push({
       seat: seat.seat,
       name: seat.name,
@@ -76,8 +71,8 @@ export function scoreRound(args: {
   for (const team of args.teams) {
     const members = args.seats.filter((s) => s && s.teamIndex === team.index);
     const mPoints = meldPoints(team.melds);
-    const cBonus = canastaBonuses(team.melds);
-    const outBonus = members.some((m) => m?.seat === args.wentOutSeat) ? GOING_OUT_BONUS : 0;
+    const cBonus = canastaBonuses(args.rules, team.melds);
+    const outBonus = members.some((m) => m?.seat === args.wentOutSeat) ? args.rules.goingOutBonus : 0;
     teamDeltas[team.index] = mPoints + cBonus + outBonus;
     for (const member of members) {
       const line = lines.find((l) => l.seat === member!.seat)!;

@@ -32,6 +32,16 @@
           <label><input type="radio" name="size" value="6" /> 6 players — 3 teams of 2</label>
         </fieldset>
 
+        <details id="rules-editor" class="rules-editor">
+          <summary>Game rules</summary>
+          <div class="rules-body" id="rules-fields"></div>
+          <label class="check">
+            <input type="checkbox" id="rules-save" checked />
+            <span>Remember these as my defaults</span>
+          </label>
+          <button id="rules-reset" type="button" class="ghost">Standard rules</button>
+        </details>
+
         <div class="actions">
           <button id="create" class="primary">Create a private room</button>
         </div>
@@ -70,11 +80,18 @@
 
         <p id="pair-status" class="pair-status"></p>
 
+        <details id="lobby-rules" class="rules-editor">
+          <summary>Game rules</summary>
+          <div class="rules-body" id="lobby-rules-fields"></div>
+          <p id="rules-readonly" class="rules-readonly"></p>
+        </details>
+
         <div class="actions stack">
           <button id="notify">Turn notifications</button>
           <button id="withdraw" hidden>Change my pick</button>
           <button id="auto-pair" hidden>Auto-pair everyone</button>
           <button id="start" class="primary" hidden>Deal the cards</button>
+          <button id="start-bots" hidden>Start with bots…</button>
           <button id="leave-room" class="ghost">Leave room</button>
         </div>
       </section>

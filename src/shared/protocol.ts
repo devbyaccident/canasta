@@ -1,11 +1,13 @@
 // Wire protocol shared by client and server. Every message is JSON with a `t`
 // discriminator. The server always answers with a full `state` snapshot.
 
-import type { ClientAction, ClientView } from "./types.ts";
+import type { ClientAction, ClientView, GameRules } from "./types.ts";
 
 export type ClientMessage =
   | { t: "hello"; token?: string }
-  | { t: "create-room"; name: string; maxPlayers: 4 | 6 }
+  | { t: "create-room"; name: string; maxPlayers: 4 | 6; rules?: Partial<GameRules> }
+  /** Host only, lobby only: change the room's rules before the deal. */
+  | { t: "set-rules"; rules: Partial<GameRules> }
   | { t: "join-room"; code: string; name: string }
   | { t: "resume"; token: string }
   | { t: "pick-partner"; seat: number }
