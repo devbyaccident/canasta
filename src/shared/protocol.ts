@@ -17,10 +17,16 @@ export type ClientMessage =
   | { t: "add-bot"; seat?: number }
   /** Host only, lobby only: unseat a bot. */
   | { t: "remove-bot"; seat: number }
+  /** Host only, lobby only: pair two seats (humans or bots) at once. */
+  | { t: "pair-seats"; a: number; b: number }
+  /** Host only, lobby only: undo a host pairing between two seats. */
+  | { t: "unpair-seats"; a: number; b: number }
   | { t: "start-game" }
   | { t: "leave" }
   | { t: "action"; action: ClientAction }
   | { t: "next-round" }
+  /** Keepalive: Chrome and Firefox both close idle sockets differently. */
+  | { t: "ping" }
   /** Registers a Web Push subscription for this seat. */
   | { t: "subscribe"; subscription: unknown };
 

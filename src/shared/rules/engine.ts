@@ -89,6 +89,8 @@ export function createGame(opts: NewGameOptions): GameState {
     seatTeams,
     stock: [],
     discard: [],
+    discardSeats: [],
+    pileTakenBy: null,
     redThrees: [],
     currentSeat: 0,
     stage: "mustDraw",
@@ -130,6 +132,8 @@ function dealRound(game: GameState, seed: number, deck?: Card[]): void {
 
   // Red 3s dealt into hands are placed face-up and replaced from the stock
   // (cascading if the replacement is also a red 3).
+  // A red 3 counts for the *team* that turned it up (both partners share the
+  // four-card bonus), so the seat recorded is resolved through seatTeams.
   let dealtReds = 0;
   for (const p of players) {
     const remaining: Card[] = [];
@@ -156,17 +160,20 @@ function dealRound(game: GameState, seed: number, deck?: Card[]): void {
   }
 
   // First card of the discard pile. A red 3 (and anything it uncovers) is
-  // revealed: red 3s always score, so they never sit on the pile.
+  // revealed: red 3s always score, so they never sit on the pile. It counts
+  // for the team that owns the top of the stock in rotation.
   while (true) {
     const first = cards.pop();
     if (!first) break;
     if (isRedThree(first)) {
-      const seat = players[dealtReds % players.length]!.seat;
-      game.redThrees.push({ seat, card: first });
+      const next = players[dealtReds % players.length]!.seat;
+      const owner = game.seatTeams[next] === 0 ? 0 : next;
+      game.redThrees.push({ seat: owner, card: first });
       dealtReds++;
       continue;
     }
     game.discard = [first];
+    game.discardSeats = [-1];
     break;
   }
 
@@ -208,6 +215,8 @@ function endTurn(game: GameState, lastAction: string): void {
   game.stage = "mustDraw";
   game.currentSeat = nextSeat(game);
   game.lastAction = lastAction;
+  // "Taken by X" is only worth showing while X still holds the turn.
+  if (game.pileTakenBy !== null && game.currentSeat !== game.pileTakenBy) game.pileTakenBy = null;
 }
 
 export function pileBlockedByBlackThree(game: GameState): boolean {
@@ -302,6 +311,8 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
       return goOut(game, seat);
     case "pass":
       return passTurn(game, seat);
+    case "take-wild":
+      return takeWild(game, seat, action.meldId, action.wildId, action.cardId);
   }
 }
 
@@ -351,6 +362,8 @@ function drawDiscard(game: GameState, seat: number): string | null {
   const player = game.seats[seat]!;
   const pile = game.discard;
   game.discard = [];
+  game.discardSeats = [];
+  game.pileTakenBy = seat;
   player.hand = sortHand([...player.hand, ...pile]);
   game.stage = "mustMeldOrDiscard";
   game.drewFromStock = false;
@@ -407,11 +420,13 @@ function placeMeld(
       rank,
       cards: sortMeld(cards),
       canasta: isCanasta(game.rules, { cards }),
+      locked: isCanasta(game.rules, { cards }),
       closed: true,
     });
   } else {
     existingMeld!.cards = sortMeld([...existingMeld!.cards, ...cards]);
     existingMeld!.canasta = existingMeld!.cards.length >= canastaTarget(game.rules, existingMeld!.rank);
+    if (existingMeld!.canasta) existingMeld!.locked = true;
   }
   team.meldValue = meldPoints(team.melds);
   const rollback = (): string => {
@@ -488,6 +503,8 @@ export function gameFromView(view: GameView, hand: Card[], seat: number): GameSt
     })),
     stock: [],
     discard: view.discardTop ? [view.discardTop] : [],
+    discardSeats: view.discardTop ? [view.discards?.[view.discards.length - 1]?.seat ?? -1] : [],
+    pileTakenBy: null,
     redThrees: [],
     currentSeat: seat,
     stage: "mustMeldOrDiscard",
@@ -696,7 +713,10 @@ function doDiscard(game: GameState, seat: number, cardId: string): string | null
 
   player.hand = player.hand.filter((c) => c.id !== card.id);
   game.discard.push(card);
+  game.discardSeats.push(seat);
   game.discard = game.discard.slice(-40);
+  game.discardSeats = game.discardSeats.slice(-40);
+  game.pileTakenBy = null;
   game.mustMeldAfterDraw = false;
 
   if (player.hand.length === 0) {
@@ -727,6 +747,66 @@ function passTurn(game: GameState, seat: number): string | null {
   return null;
 }
 
+/**
+ * Take a wild off any meld that has not closed as a canasta, paying with a
+ * natural card of that meld's rank. The room's rules decide the rest
+ * (max meld size, wild ratio); everything is validated server-side.
+ */
+function takeWild(
+  game: GameState,
+  seat: number,
+  meldId: string,
+  wildId: string,
+  cardId: string,
+): string | null {
+  if (game.stage !== "mustMeldOrDiscard") return "Draw a card first.";
+  const player = game.seats[seat]!;
+  const team = game.teams.find((t) => t.melds.some((m) => m.id === meldId));
+  const meld = team?.melds.find((m) => m.id === meldId);
+  if (!team || !meld) return "There is no such meld on the table.";
+  if (meld.locked || meld.canasta) {
+    return `That ${meld.rank} meld is a canasta — its wilds cannot be taken.`;
+  }
+  const wild = meld.cards.find((c) => c.id === wildId);
+  if (!wild) return "That card is not in the meld.";
+  if (!isWild(wild)) return "Only wild cards (2s and jokers) can be taken.";
+  const card = player.hand.find((c) => c.id === cardId);
+  if (!card) return "That card is not in your hand.";
+  if (isWild(card)) return "A wild can only be swapped for a natural card.";
+  if (card.rank !== meld.rank) return `That meld is ${meld.rank}s; you need a ${meld.rank}.`;
+
+  // You must still be able to discard afterwards.
+  if (player.hand.filter((c) => !isRedThree(c)).length <= 1) {
+    return "You need another card in hand to discard after taking the wild.";
+  }
+
+  // Re-run the meld's shape rules on the result: a meld must keep more
+  // naturals than wilds, and never exceed the room's size cap (a swap never
+  // changes the size, so it cannot).
+  const after = [...meld.cards.filter((c) => c.id !== wildId), card];
+  const naturals = after.filter((c) => !isWild(c)).length;
+  const wildsLeft = after.filter(isWild).length;
+  if (naturals < 1) return "That meld has no naturals left to take the wild.";
+  if (wildsLeft > naturals) return "That meld would have more wilds than naturals.";
+
+  const previousValue = team.meldValue;
+  meld.cards = sortMeld(after);
+  meld.canasta = meld.cards.length >= canastaTarget(game.rules, meld.rank);
+  team.meldValue = meldPoints(team.melds);
+  if (!team.onBoard && team.meldValue < boardThreshold(game.rules, team.score)) {
+    meld.cards = sortMeld([...after.filter((c) => c.id !== card.id), wild]);
+    meld.canasta = meld.cards.length >= canastaTarget(game.rules, meld.rank);
+    team.meldValue = previousValue;
+    return "Taking that wild would break the team's opening total.";
+  }
+
+  player.hand = sortHand(player.hand.filter((c) => c.id !== card.id).concat(wild));
+  game.meldedThisTurn = true;
+  const owner = game.seats.find((p, i) => p && game.seatTeams[i] === team.index)?.seat;
+  game.lastAction = `Seat ${seat + 1} took ${cardLabel(wild)} from the ${meld.rank}s${owner !== undefined && game.seatTeams[seat] !== team.index ? " on the other team" : ""} and swapped in ${cardLabel(card)}.`;
+  return null;
+}
+
 function goOut(game: GameState, seat: number): string | null {
   const player = game.seats[seat]!;
   const team = teamOf(game, seat);
@@ -752,6 +832,8 @@ function endRound(game: GameState, wentOutSeat: number | null): void {
     rules: game.rules,
     seats,
     teams: game.teams,
+    seatTeams: game.seatTeams,
+    redThrees: game.redThrees,
     wentOutSeat: wentOutSeat ?? -1,
     wentOutHand: [],
   });

@@ -19,8 +19,8 @@
 }
 
 .bar-button {
-  min-height: 30px;
-  width: 30px;
+  min-height: 44px;
+  width: 44px;
   padding: 0;
   border-radius: 50%;
   font-size: 0.95rem;
@@ -48,7 +48,7 @@
 }
 
 .controls button.small {
-  min-height: 36px;
+  min-height: 44px;
   font-size: 0.85rem;
 }
 
@@ -80,11 +80,20 @@
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: 2px;
+  scroll-snap-type: x proximity;
 }
+
+.opponents .opponent {
+  scroll-snap-align: start;
+}
+
 
 .opponent {
   flex: 1 0 auto;
   min-width: 96px;
+  /* Never wider than the rail: at 320px three seats share the row rather than
+     pushing the third one off-screen. */
+  max-width: 100%;
   display: grid;
   gap: 2px;
   padding: 8px 10px;
@@ -100,6 +109,25 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Narrow phones: all opponents share one row, text shrinks to fit. */
+@media (max-width: 360px) {
+  .opponents {
+    gap: 6px;
+  }
+  .opponent {
+    flex-shrink: 1;
+    min-width: 0;
+    padding: 6px 8px;
+  }
+  .opponent .who {
+    font-size: 0.82rem;
+  }
+  .opponent .team,
+  .opponent .meldline {
+    font-size: 0.72rem;
+  }
 }
 
 .opponent .count {
@@ -198,43 +226,148 @@
 .card {
   background: var(--card-bg);
   color: var(--card-ink);
-  display: grid;
-  place-items: center;
+  display: block;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
   min-height: 0;
   font-weight: 700;
+  overflow: hidden;
 }
 
 .card.red {
   color: var(--red);
 }
 
+/* Face -------------------------------------------------------------- */
+
+.card .face {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .card .corner {
   position: absolute;
-  top: 3px;
-  left: 4px;
+  top: 2px;
+  left: 3px;
+  display: grid;
+  justify-items: center;
+  line-height: 0.9;
   font-size: 0.72rem;
-  line-height: 0.95;
-  text-align: center;
+  z-index: 2;
+}
+
+.card .corner .cr {
+  font-size: 0.8em;
+}
+
+.card .corner .cs {
+  font-size: 0.85em;
+}
+
+.card .corner.back {
+  top: auto;
+  left: auto;
+  right: 3px;
+  bottom: 2px;
+  transform: rotate(180deg);
+  transform-origin: center;
+}
+
+.card .centre-face {
+  position: absolute;
+  inset: 15% 20% 13%;
 }
 
 .card .pip {
-  font-size: 1.5rem;
-  opacity: 0.9;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  line-height: 1;
+}
+
+.card .pip.flip {
+  transform: translate(-50%, -50%) rotate(180deg);
+}
+
+.card .portrait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+
+.card .portrait.ace {
+  font-size: 1.9rem;
+  opacity: 0.92;
+}
+
+.card .portrait.court {
+  grid-auto-flow: row;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  opacity: 0.75;
+  gap: 0;
+  font-size: 1.05rem;
+}
+
+.court-rank,
+.court-suit {
+  line-height: 1;
 }
 
 .card.joker {
+  display: block;
+  color: #6b3fa0;
+}
+
+.card .face.joker {
   display: grid;
   justify-items: center;
   align-content: center;
   gap: 2px;
   font-size: 0.42rem;
   letter-spacing: 0.04em;
-  color: #6b3fa0;
 }
 
-.card.joker .suit {
+.card .face.joker .suit {
   font-size: 1.1rem;
+}
+
+/* Smaller faces (meld cards, review sheets). */
+.card.small {
+  --w: 32px;
+  --h: 45px;
+  font-size: 0.95em;
+}
+
+.card.small .corner {
+  font-size: 0.6rem;
+  top: 1px;
+  left: 2px;
+}
+
+.card.small .corner.back {
+  top: auto;
+  left: auto;
+  right: 1px;
+  bottom: 1px;
+  transform: rotate(180deg);
+}
+
+.card.small .corner.back {
+  right: 2px;
+  bottom: 1px;
+}
+
+.card.small .portrait.ace {
+  font-size: 1.1rem;
+}
+
+.card.small .portrait.court {
+  border: 0;
+  opacity: 0.85;
+  font-size: 0.7rem;
 }
 
 .card-back {
@@ -323,32 +456,21 @@
 
 .meld-cards {
   display: flex;
+  padding-top: 6px;
 }
 
-.mini {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 26px;
-  margin-right: -10px;
-  font-size: 0.58rem;
-  font-weight: 700;
-  border-radius: 3px;
-  background: var(--card-bg);
-  color: #111;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+.meld-card {
+  margin-right: -14px;
+  border-radius: 4px;
 }
 
-.mini.red {
-  color: var(--red);
-}
-
-.mini.joker {
-  color: #6b3fa0;
-}
-
-.meld-cards .mini:last-child {
+.meld-cards .meld-card:last-child {
   margin-right: 0;
+}
+
+/* Wilds at the table get a tint so a swap candidate is obvious. */
+.meld-card.wild {
+  box-shadow: 0 0 0 1.5px #6b3fa0, 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
 /* Hand ------------------------------------------------------------------- */
@@ -365,6 +487,18 @@
   color: var(--muted);
 }
 
+.hand-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.hand-actions button {
+  min-height: 40px;
+  padding: 0 14px;
+}
+
 .hand {
   display: flex;
   flex-wrap: wrap;
@@ -377,6 +511,50 @@
 
 .hand .card {
   min-height: 0;
+}
+
+/* Dragging: cards are the only horizontal-scrolling surface that must not
+   steal the gesture, so a long press locks the card's own touch-action. */
+.hand .card.hand-card {
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* A lifted card is being dragged: the page must not scroll under the finger. */
+.hand .card.hand-card.ask {
+  touch-action: none;
+  position: relative;
+  z-index: 2;
+}
+
+/* Narrow phones: the table bar keeps the buttons on one row and lets the log
+   shrink rather than wrap. */
+@media (max-width: 420px) {
+  .table-bar {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .table-bar .log {
+    max-width: 46vw;
+  }
+  .table {
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+  .sheet {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Short screens (landscape phones): the hand strip must still be reachable. */
+@media (max-height: 520px) {
+  .hand {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 
 .hand .card.selected {
@@ -458,4 +636,99 @@
     --w: 54px;
     --h: 78px;
   }
+}
+/* Melds ------------------------------------------------------------------- */
+
+.meld {
+  cursor: default;
+}
+
+.meld.addable {
+  cursor: pointer;
+}
+
+.meld.addable:active {
+  border-color: rgba(242, 181, 68, 0.6);
+}
+
+.meld.locked {
+  opacity: 0.9;
+}
+
+.meld .meld-label {
+  letter-spacing: 0.02em;
+}
+
+.meld-card.takeable {
+  cursor: pointer;
+  box-shadow: 0 0 0 2px #b388ff, 0 2px 8px rgba(0, 0, 0, 0.45);
+  animation: wild-glow 2s ease-in-out infinite;
+}
+
+@keyframes wild-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px #b388ff, 0 2px 8px rgba(0, 0, 0, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 3px #d0b8ff, 0 2px 12px rgba(179, 136, 255, 0.6);
+  }
+}
+
+/* Discard pile history ---------------------------------------------------- */
+
+.pile-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 55dvh;
+  overflow-y: auto;
+}
+
+.pile-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.pile-list .who {
+  flex: 1;
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Confirmation sheet ------------------------------------------------------ */
+
+.confirm-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  min-height: 0;
+}
+
+.confirm-cards:empty {
+  display: none;
+}
+
+.confirm-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.confirm-actions button {
+  min-height: 44px;
+  min-width: 96px;
+}
+
+#confirm-text {
+  white-space: pre-line;
 }

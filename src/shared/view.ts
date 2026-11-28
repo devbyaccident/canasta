@@ -39,7 +39,13 @@ export function buildRoomView(room: Room, seat: number | null): RoomView {
 
 export function buildGameView(game: GameState): GameView {
   const melds: MeldView[][] = game.teams.map((t) =>
-    t.melds.map((m) => ({ id: m.id, rank: m.rank, cards: m.cards, canasta: m.canasta })),
+    t.melds.map((m) => ({
+      id: m.id,
+      rank: m.rank,
+      cards: m.cards,
+      canasta: m.canasta,
+      locked: m.locked === true || m.canasta,
+    })),
   );
   return {
     roundId: game.roundId,
@@ -57,6 +63,8 @@ export function buildGameView(game: GameState): GameView {
     onBoard: game.teams.map((t) => t.onBoard),
     discardTop: game.discard[game.discard.length - 1] ?? null,
     discardCount: game.discard.length,
+    discards: game.discard.map((card, i) => ({ seat: game.discardSeats[i] ?? -1, card })),
+    pileTakenBy: game.pileTakenBy ?? null,
     stockCount: game.stock.length,
     redThrees: game.redThrees,
     firstTurn: game.firstTurn,

@@ -178,6 +178,30 @@ export function forcePair(room: Room, a: number, b: number): void {
   room.updatedAt = Date.now();
 }
 
+/**
+ * Host pairing: bind two seated players together, or undo it. Both picks are
+ * written as accepted, so the pair stands without either player tapping.
+ */
+export function hostPair(room: Room, a: number, b: number): string | null {
+  if (a === b) return "Pick two different seats.";
+  if (!room.seats[a] || !room.seats[b]) return "Both seats need a player first.";
+  if (partnerOf(room, a) !== null || partnerOf(room, b) !== null) {
+    return "One of those players already has a partner.";
+  }
+  forcePair(room, a, b);
+  return null;
+}
+
+/** Host unpairing: drop both sides of a pair and any pending pick. */
+export function hostUnpair(room: Room, a: number, b: number): string | null {
+  if (partnerOf(room, a) !== b) return "Those two are not partners.";
+  room.pairing = room.pairing.filter(
+    (p) => !((p.fromSeat === a && p.toSeat === b) || (p.fromSeat === b && p.toSeat === a)),
+  );
+  room.updatedAt = Date.now();
+  return null;
+}
+
 /** Drop this player's own pick (re-draft). */
 export function withdrawPairing(room: Room, seat: number): void {
   room.pairing = room.pairing.filter((p) => p.fromSeat !== seat);

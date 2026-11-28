@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0b3d2e" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -39,6 +39,7 @@
       <section class="my-area">
         <div class="hand-head">
           <span id="hand-count">0 in hand</span>
+          <span id="hand-head-actions" class="hand-actions"></span>
         </div>
         <div id="hand" class="hand" role="group" aria-label="Your hand"></div>
         <div id="controls" class="controls"></div>
@@ -54,12 +55,34 @@
           <li><strong>Pile:</strong> anyone may take it if no black 3 is on top and the top card fits your hand or your table.</li>
           <li><strong>Wilds</strong> (2s, jokers) never outnumber real cards in a meld.</li>
           <li><strong>First meld</strong> on a team needs <span id="rule-open">60</span> points and <span id="rule-naturals">3</span> real cards.</li>
-          <li><strong>Canastas:</strong> <span id="rule-canasta">7</span> cards. Clean = <span id="rule-clean">300</span>, first = <span id="rule-closing">200</span>, others = <span id="rule-mixed">100</span>. Going out = +<span id="rule-out">100</span>.</li>
-          <li><strong>Go out</strong> once your team has a canasta. The round also ends when the stock runs out.</li>
-          <li><strong>Red 3s</strong> score <span id="rule-red3">100</span> and draw a replacement. Game to <span id="rule-target">2000</span>.</li>
+          <li><strong>Canastas:</strong> <span id="rule-canasta">7</span> cards. The first one is worth <span id="rule-closing">200</span>, any other <span id="rule-mixed">100</span>, and a canasta with no wilds adds <span id="rule-clean">100</span> more.</li>
+          <li><strong>Going out</strong> (playing your last card) = +<span id="rule-out">100</span>, but only once your team has a canasta. The round also ends when the stock runs out.</li>
+          <li><strong>Red 3s</strong> score <span id="rule-red3">100</span> each when revealed and draw a replacement. <span id="rule-red3-double">A team with all four scores double.</span> One left in hand at the end costs 100.</li>
+          <li><strong>End of the round:</strong> the cards on each team's table score, every card left in hand is subtracted. Game to <span id="rule-target">2000</span>.</li>
           <li><strong>Stuck?</strong> Holding only your last card before your team has a canasta? The turn passes automatically.</li>
         </ul>
         <button id="help-close" class="primary">Got it</button>
+      </div>
+    </section>
+
+    <section id="discard-sheet" class="sheet" hidden>
+      <div class="sheet-card">
+        <h2>The pile</h2>
+        <p id="pile-note" class="hint"></p>
+        <ol id="pile-list" class="pile-list"></ol>
+        <button id="pile-close" class="primary">Close</button>
+      </div>
+    </section>
+
+    <section id="confirm-sheet" class="sheet" hidden>
+      <div class="sheet-card">
+        <h2 id="confirm-title">Confirm</h2>
+        <p id="confirm-text" class="hint"></p>
+        <div id="confirm-cards" class="confirm-cards"></div>
+        <div class="confirm-actions">
+          <button id="confirm-cancel">Cancel</button>
+          <button id="confirm-ok" class="primary">Confirm</button>
+        </div>
       </div>
     </section>
 

@@ -12,6 +12,7 @@
     "dev": "node --experimental-strip-types --no-warnings --watch src/server/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --no-warnings --test tests/",
+    "check": "node scripts/check/parity.mjs && node --experimental-strip-types --no-warnings scripts/check/bot-audit.mjs && node --experimental-strip-types --no-warnings scripts/check/sim.mjs",
     "prestart": "node scripts/build-web.mjs"
   },
   "devDependencies": {

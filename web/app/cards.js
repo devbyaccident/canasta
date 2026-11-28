@@ -20,24 +20,107 @@ export function sortHand(cards) {
   });
 }
 
+/**
+ * Pip positions for 1–10, in fractions of the face's width/height, the way a
+ * real card lays them out: columns of four down the middle, with extra pips
+ * in the top and bottom bands for 7 and 8.
+ */
+const PIP_LAYOUT = {
+  1: [[0.5, 0.5]],
+  2: [[0.5, 0.22], [0.5, 0.78]],
+  3: [[0.5, 0.2], [0.5, 0.5], [0.5, 0.8]],
+  4: [[0.3, 0.24], [0.7, 0.24], [0.3, 0.76], [0.7, 0.76]],
+  5: [[0.3, 0.22], [0.7, 0.22], [0.5, 0.5], [0.3, 0.78], [0.7, 0.78]],
+  6: [[0.3, 0.22], [0.7, 0.22], [0.3, 0.5], [0.7, 0.5], [0.3, 0.78], [0.7, 0.78]],
+  7: [[0.3, 0.18], [0.7, 0.18], [0.5, 0.36], [0.3, 0.52], [0.7, 0.52], [0.3, 0.78], [0.7, 0.78]],
+  8: [[0.3, 0.16], [0.7, 0.16], [0.5, 0.33], [0.3, 0.48], [0.7, 0.48], [0.5, 0.63], [0.3, 0.8], [0.7, 0.8]],
+  9: [
+    [0.3, 0.15], [0.7, 0.15],
+    [0.3, 0.38], [0.7, 0.38],
+    [0.5, 0.5],
+    [0.3, 0.62], [0.7, 0.62],
+    [0.3, 0.85], [0.7, 0.85],
+  ],
+  10: [
+    [0.3, 0.15], [0.7, 0.15],
+    [0.5, 0.29],
+    [0.3, 0.4], [0.7, 0.4],
+    [0.3, 0.6], [0.7, 0.6],
+    [0.5, 0.71],
+    [0.3, 0.85], [0.7, 0.85],
+  ],
+};
+
+/** Pips below this rotation are laid out as "upside down" (bottom half). */
+function pipElement(x, y, glyph, size) {
+  const span = document.createElement("span");
+  span.className = "pip";
+  span.textContent = glyph;
+  span.style.left = `${x * 100}%`;
+  span.style.top = `${y * 100}%`;
+  span.style.fontSize = `${size}em`;
+  // Pips in the lower half read upside-down on a real card.
+  if (y > 0.62) span.classList.add("flip");
+  return span;
+}
+
+/**
+ * A full card face: corner rank + suit (top-left, and rotated bottom-right),
+ * then counting pips / a portrait / a star for jokers.
+ */
 export function cardEl(card, opts = {}) {
-  const el = document.createElement("button");
-  el.type = "button";
+  const el = opts.asDiv ? document.createElement("div") : document.createElement("button");
+  if (!opts.asDiv) el.type = "button";
   el.className = "card";
-  const red = card.rank !== "JOKER" && (card.suit === "H" || card.suit === "D");
-  if (card.rank === "JOKER") {
-    el.classList.add("joker");
-    el.innerHTML = `<span class="rank">JOKER</span><span class="suit">★</span>`;
+  if (opts.mini) el.classList.add("small");
+  const isJoker = card.rank === "JOKER";
+  const glyph = SUIT_GLYPH[card.suit] ?? "";
+  const red = !isJoker && (card.suit === "H" || card.suit === "D");
+  if (red) el.classList.add("red");
+  if (isJoker || card.rank === "2") el.classList.add("wild");
+
+  const face = document.createElement("span");
+  face.className = "face";
+
+  if (isJoker) {
+    face.classList.add("joker");
+    face.innerHTML = `<span class="rank">JOKER</span><span class="suit">★</span>`;
   } else {
-    if (red) el.classList.add("red");
-    const glyph = SUIT_GLYPH[card.suit] ?? "";
-    el.innerHTML = `<span class="corner">${card.rank}<br>${glyph}</span><span class="pip">${glyph}</span>`;
+    const corner = document.createElement("span");
+    corner.className = "corner top";
+    corner.innerHTML = `<span class="cr">${card.rank}</span><span class="cs">${glyph}</span>`;
+    const cornerBack = corner.cloneNode(true);
+    cornerBack.className = "corner top back";
+    face.append(corner, cornerBack);
+
+    const centre = document.createElement("span");
+    centre.className = "centre-face";
+    const rank = card.rank;
+    if (rank === "A") {
+      const ace = document.createElement("span");
+      ace.className = "portrait ace";
+      ace.textContent = glyph;
+      centre.append(ace);
+    } else if (rank === "K" || rank === "Q" || rank === "J") {
+      const portrait = document.createElement("span");
+      portrait.className = "portrait court";
+      portrait.innerHTML = `<span class="court-rank">${rank}</span><span class="court-suit">${glyph}</span>`;
+      centre.append(portrait);
+    } else {
+      const n = Number(rank);
+      const layout = PIP_LAYOUT[n] ?? PIP_LAYOUT[1];
+      const pipSize = n >= 9 ? 0.62 : n >= 7 ? 0.72 : 0.85;
+      for (const [x, y] of layout) centre.append(pipElement(x, y, glyph, pipSize));
+    }
+    face.append(centre);
   }
+
+  el.append(face);
   if (opts.selected) el.classList.add("selected");
   if (opts.dim) el.classList.add("dim");
   el.dataset.id = card.id;
-  el.setAttribute("aria-label", describe(card));
   el.dataset.rank = card.rank;
+  el.setAttribute("aria-label", opts.label ?? describe(card));
   if (opts.onClick) el.addEventListener("click", () => opts.onClick(card, el));
   return el;
 }

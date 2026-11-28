@@ -8,14 +8,19 @@ export interface GameRules {
   handSize: number;
   /** Points a team must lay to get on the board, by score band. */
   boardThresholds: [number, number, number];
-  /** Bonus for a canasta with no wild cards. */
+  /** Extra bonus on top of the closing canasta when it has no wilds. */
   cleanCanasta: number;
-  /** Bonus for the first (closing) canasta a team lays. */
+  /** Bonus for the first (closing) canasta a team lays, clean or not. */
   closingCanasta: number;
   /** Bonus for any further canasta. */
   mixedCanasta: number;
-  /** Points for each red 3 flipped. */
+  /** Points for each red 3 a team revealed. */
   redThreeBonus: number;
+  /**
+   * Double the red-three bonus for a team that revealed all four in the round.
+   * Off by default; a red 3 still in hand at the end always costs its value.
+   */
+  redThreeDoubled?: boolean;
   /** Bonus for going out. */
   goingOutBonus: number;
   /** Naturals required at the bottom of a fresh meld. */
@@ -59,8 +64,19 @@ export interface Meld {
   cards: Card[];
   /** True once the meld holds 7+ cards. */
   canasta: boolean;
+  /**
+   * True once the meld has reached the room's canasta size. Such a meld is
+   * closed for good: its wilds can no longer be taken.
+   */
+  locked?: boolean;
   /** True if the meld is an all-wild "canasta" — not used by these rules. */
   closed: boolean;
+}
+
+/** One card in the discard pile, with the seat that threw it. */
+export interface DiscardEntry {
+  seat: number;
+  card: Card;
 }
 
 export interface TeamState {
@@ -98,6 +114,14 @@ export interface RoundScoreLine {
   total: number;
 }
 
+/** Red 3s a team turned up this round, and whether they doubled. */
+export interface TeamRedThrees {
+  teamIndex: number;
+  count: number;
+  doubled: boolean;
+  points: number;
+}
+
 export interface GameState {
   /** "r" + timestamp-ish random; stable for the life of the round. */
   roundId: string;
@@ -110,6 +134,10 @@ export interface GameState {
   stock: Card[];
   /** Discard pile; top is the last element. Empty pile = no pickups. */
   discard: Card[];
+  /** Seat that threw each card in `discard`, same order. */
+  discardSeats: number[];
+  /** Seat that took the pile most recently, until the next card is discarded. */
+  pileTakenBy: number | null;
   /** Red 3s flipped this round, with the seat that flipped them. */
   redThrees: Array<{ seat: number; card: Card }>;
   currentSeat: number;
@@ -144,7 +172,12 @@ export type ClientAction =
    * End the turn with no discard. Only legal while holding a single card the
    * player cannot lay: otherwise the normal meld/discard flow applies.
    */
-  | { type: "pass" };
+  | { type: "pass" }
+  /**
+   * Take a wild off a meld that has not closed as a canasta, paying for it
+   * with a natural card of that meld's rank from the hand.
+   */
+  | { type: "take-wild"; meldId: string; wildId: string; cardId: string };
 
 export interface ActionResult {
   ok: boolean;
@@ -235,6 +268,10 @@ export interface GameView {
   onBoard: boolean[];
   discardTop: Card | null;
   discardCount: number;
+  /** Every card still in the pile, oldest first, with who threw it. */
+  discards: DiscardEntry[];
+  /** Seat that took the pile on its last turn, while it is still "just taken". */
+  pileTakenBy: number | null;
   stockCount: number;
   redThrees: Array<{ seat: number; card: Card }>;
   firstTurn: boolean;
@@ -251,4 +288,6 @@ export interface MeldView {
   rank: Rank;
   cards: Card[];
   canasta: boolean;
+  /** A meld that has closed as a canasta; its wilds can no longer be taken. */
+  locked?: boolean;
 }

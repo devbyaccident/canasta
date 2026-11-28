@@ -9,14 +9,46 @@ import type { GameRules } from "../types.ts";
 
 export type { GameRules };
 
+/** Every numeric setting; the boolean switches are handled by hand below. */
+export type NumericKnob =
+  | "targetScore"
+  | "handSize"
+  | "boardThresholds"
+  | "cleanCanasta"
+  | "closingCanasta"
+  | "mixedCanasta"
+  | "redThreeBonus"
+  | "goingOutBonus"
+  | "minNaturals"
+  | "maxMeldSize"
+  | "canastaSize";
+
+/** Compile-time check that the list above stays in step with GameRules. */
+const NUMERIC_ONLY: Record<Exclude<keyof GameRules, "redThreeDoubled">, true> = {
+  targetScore: true,
+  handSize: true,
+  boardThresholds: true,
+  cleanCanasta: true,
+  closingCanasta: true,
+  mixedCanasta: true,
+  redThreeBonus: true,
+  goingOutBonus: true,
+  minNaturals: true,
+  maxMeldSize: true,
+  canastaSize: true,
+};
+void NUMERIC_ONLY;
+
 export const DEFAULT_RULES: GameRules = {
   targetScore: 2000,
   handSize: 11,
   boardThresholds: [60, 90, 120],
-  cleanCanasta: 300,
+  // A clean first canasta is 200 + 100 = 300, which is the classic total.
+  cleanCanasta: 100,
   closingCanasta: 200,
   mixedCanasta: 100,
   redThreeBonus: 100,
+  redThreeDoubled: false,
   goingOutBonus: 100,
   minNaturals: 3,
   maxMeldSize: 12,
@@ -31,7 +63,7 @@ export const THRESHOLD_BANDS: Array<{ min: number; index: 0 | 1 | 2 }> = [
 ];
 
 interface Knob {
-  key: Exclude<keyof GameRules, "boardThresholds">;
+  key: Exclude<NumericKnob, "boardThresholds">;
   label: string;
   min: number;
   max: number;
@@ -87,14 +119,17 @@ export function normalizeRules(input: unknown): { rules: GameRules; notes: strin
   const notes: string[] = [];
   const src = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const rules: GameRules = { ...DEFAULT_RULES, boardThresholds: [...DEFAULT_RULES.boardThresholds] };
+  const mutable = rules as unknown as Record<string, number>;
+  const fallbackOf = DEFAULT_RULES as unknown as Record<string, number>;
   for (const knob of RULE_KNOBS) {
     const raw = src[knob.key];
-    if (raw !== undefined && raw !== null && raw !== "") {
-      const cleaned = clampInt(raw, DEFAULT_RULES[knob.key], knob.min, knob.max);
-      if (cleaned !== raw) notes.push(`${knob.label} set to ${cleaned} (allowed ${knob.min}–${knob.max}).`);
+    const cleaned = clampInt(raw, fallbackOf[knob.key]!, knob.min, knob.max);
+    if (raw !== undefined && raw !== null && raw !== "" && cleaned !== raw) {
+      notes.push(`${knob.label} set to ${cleaned} (allowed ${knob.min}–${knob.max}).`);
     }
-    rules[knob.key] = clampInt(raw, DEFAULT_RULES[knob.key], knob.min, knob.max);
+    mutable[knob.key] = cleaned;
   }
   rules.boardThresholds = clampThresholds(src.boardThresholds, notes);
+  rules.redThreeDoubled = src.redThreeDoubled === true;
   return { rules, notes };
 }

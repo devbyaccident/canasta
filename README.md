@@ -75,10 +75,20 @@ tab is closed. Expired subscriptions are dropped automatically.
 - **Getting on the board**: the melds a team lays before opening must total 60
   points (90 from 1000, 120 from 1500) — lay two melds in one turn if needed.
   The first meld needs at least 3 naturals.
-- **Canastas**: a clean (all natural) canasta scores 300, the first canasta
-  scores 200, each further canasta 100. Going out adds 100.
-- **Going out** needs at least one canasta on the team's table. The round also
-  ends when the stock runs out.
+- **Canastas**: the team's first canasta scores 200, each further canasta 100,
+  and a canasta with no wilds adds 100 (so a clean first canasta is 300).
+- **Going out** (playing your last card) adds 100 and needs at least one canasta
+  on the team's table. The round also ends when the stock runs out.
+- **Scoring** happens at the end of the round: the cards on each team's table
+  are counted and the cards still in every hand are subtracted. A red 3 left in
+  hand costs 100.
+- **Drawing**: one card at the start of a turn (stock or, when allowed, the
+  pile), plus one replacement for each red 3 turned up. Playing cards from your
+  hand never draws.
+- **Stealing wilds**: a 2 or joker sitting in a meld that is not yet a canasta
+  can be swapped out, on your turn, for a natural card of that meld's rank from
+  your hand. Anyone may do it, on their own team's table or the opponents'.
+  The wild comes into your hand.
 - The game ends when a team reaches **2000** points.
 - Holding only your last card before the team has a canasta? The turn passes
   instead of leaving the player stuck.
@@ -90,8 +100,9 @@ The numbers above are the defaults. The host can change them per room:
 | Game target | 2000 | 500–10000 |
 | Cards per hand | 11 | 7–15 |
 | Opens at (under 1000 / 1000–1499 / 1500+) | 60 / 90 / 120 | 10–200 / 30–300 / 50–400 |
-| Clean / first / further canasta | 300 / 200 / 100 | 0–1000 |
+| Clean bonus / first canasta / further canasta | 100 / 200 / 100 | 0–1000 |
 | Red three | 100 | 0–500 |
+| Double red threes for a team with all four | off | switch |
 | Going out | 100 | 0–500 |
 | Naturals per meld | 3 | 2–5 |
 | Meld size cap | 12 | 7–15 |
@@ -109,6 +120,11 @@ moment a real player joins that seat the button is replaced by their name. Bots
 play simply: draw, meld when they can, discard. Tapping a bot row makes it your
 partner straight away, since a bot never picks anyone back.
 
+Next to **Add bot** the host also has **Pair players**: tap the button, then tap
+two seats to make them partners, whether they are people or bots. Tap an
+existing pair the same way to unpair them. It works alongside the normal hidden
+draft — anyone who found a partner themselves keeps it.
+
 You can start as soon as 2 people are seated: **Start with bots** fills any
 remaining seats, and the Start button says **Add bots to fill the table** while
 seats are empty.
@@ -118,6 +134,7 @@ seats are empty.
 ```sh
 npm test          # engine + room tests (node:test)
 npm run typecheck # tsc --noEmit
+npm run check     # browser-parity sweep, bot audit, 26-game simulation
 npm run dev       # server with reload-free TS stripping
 ```
 
@@ -128,8 +145,24 @@ src/shared/    pure rules engine, types, protocol, views (shared with browser)
 src/server/    HTTP + WebSocket server, rooms, persistence, push
 web/           static client (lobby, table, service worker, manifest)
 scripts/       build-web.mjs turns src/shared into browser ES modules
+scripts/check/ browser parity, bot audit and game simulation
 ```
 
 Rooms are persisted as JSON snapshots after every action, so a restart keeps
 games intact. A seat is reserved for five minutes after a disconnect; the client
-stores its seat token so a refresh resumes the same hand.
+stores its seat token so a refresh resumes the same hand. The socket pings every
+25 seconds, reconnects by itself after a minute of silence or when the tab comes
+back to the foreground, and resumes the seat on every reconnect.
+
+## Playing on a phone
+
+The table is built for a phone first: 44px touch targets, safe-area padding for
+notched screens, and layouts checked down to 320px. Cards can be reorganised by
+dragging (the order is remembered per room, and **Sort** restores the default),
+and a card can be dragged straight onto a meld, onto a wild to swap it, or onto
+the discard pile. Dragging uses pointer events, so it behaves the same on Chrome,
+Firefox, desktop and touch.
+
+Tapping **Best move** shows the exact move and asks before playing it. The
+discard pile is tappable for everyone: it lists the cards still there, or who
+took it.

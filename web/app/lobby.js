@@ -23,10 +23,14 @@ function boot() {
   if (inviteCode) {
     $("#code").value = inviteCode;
   }
-  // Prefer an existing seat if we have one.
+  // Prefer an existing seat if we have one, on every (re)connect.
+  net.onOpen(() => {
+    if (!savedToken()) return;
+    attemptedResume = true;
+    net.send({ t: "resume", token: savedToken() });
+  });
   if (savedToken() && !attemptedResume) {
     attemptedResume = true;
-    net.ready().then(() => net.send({ t: "resume", token: savedToken() }));
     setTimeout(() => {
       if (!view.room) $("#home-panel").hidden = false;
     }, 2000);
@@ -112,6 +116,16 @@ $("#start").addEventListener("click", async () => {
   await requestNotifications();
   net.send({ t: "start-game" });
 });
+// Host pairing mode: tap one seat, then another, to pair (or unpair) them.
+let pairMode = false;
+let pairFirst = null;
+function setPairMode(on) {
+  pairMode = on;
+  pairFirst = null;
+  render();
+}
+$("#pair-toggle").addEventListener("click", () => setPairMode(!pairMode));
+
 $("#add-bot-any").addEventListener("click", () => {
   const empty = view.room?.seats.findIndex((s) => !s) ?? -1;
   if (empty < 0) {
@@ -152,6 +166,13 @@ async function requestNotifications() {
 // Rendering
 // ---------------------------------------------------------------------------
 
+/** The seat this seat is paired with, or null. */
+function partnerSeatOf(room, seat) {
+  const p = room.pairing.find((x) => x.status === "accepted" && (x.fromSeat === seat || x.toSeat === seat));
+  if (!p) return null;
+  return p.fromSeat === seat ? p.toSeat : p.fromSeat;
+}
+
 /** Can the current player pick this seat as a partner right now? */
 function okToPickMe(info, seat, mySeat, paired, picked) {
   return !!info && mySeat !== null && seat !== mySeat && !paired && !picked;
@@ -179,7 +200,8 @@ function render() {
     const paired = room.myPartner === i;
     const picked = room.myPick === i;
     const row = document.createElement("li");
-    row.className = `seat${info ? "" : " empty"}${info?.isBot ? " bot" : ""}${paired ? " paired" : ""}${mySeat === i ? " me" : ""}`;
+    const partnerSeat = partnerSeatOf(room, i);
+    row.className = `seat${info ? "" : " empty"}${info?.isBot ? " bot" : ""}${paired ? " paired" : ""}${mySeat === i ? " me" : ""}${partnerSeat !== null ? " partnered" : ""}${pairFirst === i ? " pair-first" : ""}`;
     const label = document.createElement("span");
     label.className = "label";
     label.textContent = room.labels[i];
@@ -198,13 +220,14 @@ function render() {
     if (mySeat === i) tag.textContent = isHost ? "you · host" : "you";
     else if (info?.isBot) tag.textContent = paired ? "your bot partner" : "bot";
     else if (paired) tag.textContent = "partner ✓";
+    else if (info && partnerSeat !== null) tag.textContent = `with ${room.labels[partnerSeat]}`;
     else if (picked) tag.textContent = "picked";
     else if (info && !info.connected) tag.textContent = "offline";
     row.append(label, name, tag);
 
-    // Empty seat: one tap to put a bot there. The button goes away the moment
-    // a real player takes the seat (or it is filled by a bot).
-    if (!info && isHost) {
+    // An empty seat's bot button disappears the moment a real player takes it
+    // or a bot fills it.
+    if (!info && isHost && !pairMode) {
       row.classList.add("can-add-bot");
       const add = document.createElement("button");
       add.type = "button";
@@ -218,7 +241,7 @@ function render() {
       row.append(add);
     }
 
-    if (info?.isBot && isHost) {
+    if (info?.isBot && isHost && !pairMode) {
       row.classList.add("can-remove-bot");
       const remove = document.createElement("button");
       remove.type = "button";
@@ -232,8 +255,35 @@ function render() {
       row.append(remove);
     }
 
+    // Host pairing mode: any two seated players, human or bot.
+    if (pairMode && isHost && info) {
+      row.classList.add("pair-target");
+      row.addEventListener("click", () => {
+        if (pairFirst === null) {
+          pairFirst = i;
+          render();
+          return;
+        }
+        if (pairFirst === i) {
+          pairFirst = null;
+          render();
+          return;
+        }
+        const a = pairFirst;
+        pairFirst = null;
+        if (partnerSeatOf(room, a) === i) {
+          net.send({ t: "unpair-seats", a, b: i });
+        } else if (partnerSeatOf(room, a) !== null || partnerSeatOf(room, i) !== null) {
+          toast("One of them already has a partner. Unpair them first.");
+        } else {
+          net.send({ t: "pair-seats", a, b: i });
+        }
+        render();
+      });
+    }
+
     // Picking: a human pick waits for them to pick back; a bot pairs at once.
-    if (okToPickMe(info, i, mySeat, paired, picked)) {
+    if (!pairMode && okToPickMe(info, i, mySeat, paired, picked)) {
       row.classList.add("pickable");
       row.addEventListener("click", () => net.send({ t: "pick-partner", seat: i }));
     }
@@ -255,7 +305,19 @@ function render() {
     status.textContent = "Tap someone to ask them to be your partner.";
   }
 
-  $("#withdraw").hidden = room.myPick === null || room.myPartner !== null;
+  const toggle = $("#pair-toggle");
+  toggle.hidden = !isHost;
+  toggle.setAttribute("aria-pressed", String(pairMode));
+  toggle.textContent = pairMode ? "Done pairing" : "Pair players";
+  if (!isHost) pairMode = false;
+
+  if (pairMode && isHost) {
+    const first = pairFirst !== null ? room.labels[pairFirst] : null;
+    status.textContent = first
+      ? `Tap who pairs with ${first}. Tap ${first} again to cancel.`
+      : "Pairing mode: tap two players to make them partners. Tap a pair to undo it.";
+  }
+  $("#withdraw").hidden = room.myPick === null || room.myPartner !== null || pairMode;
   $("#auto-pair").hidden = !isHost;
   $("#add-bot-any").hidden = !isHost || ready;
   $("#start").hidden = !isHost;

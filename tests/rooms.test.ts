@@ -6,6 +6,8 @@ import {
   buildTeams,
   createRoom,
   findSeatByToken,
+  hostPair,
+  hostUnpair,
   partnerOf,
   pickOf,
   proposePairing,
@@ -224,4 +226,58 @@ test("bots pair with each other; an unpaired human still blocks the start", () =
   assert.match(String(buildTeams(room)), /has not been paired/);
   pair(room, 0, 1);
   assert.deepEqual(buildTeams(room), [[0, 1], [2, 3]]);
+});
+
+// ---------------------------------------------------------------------------
+// Host pairing (the toggle beside "Add bot")
+// ---------------------------------------------------------------------------
+
+test("host pairing binds two humans without either picking", () => {
+  const room = roomOf(4);
+  assert.equal(hostPair(room, 0, 1), null);
+  assert.equal(partnerOf(room, 0), 1);
+  assert.equal(partnerOf(room, 1), 0);
+  // Neither player tapped anything, yet both reads as an accepted pick.
+  assert.equal(pickOf(room, 0), 1);
+  assert.equal(pickOf(room, 1), 0);
+  // The host can finish the rest of the table the same way.
+  assert.equal(hostPair(room, 2, 3), null);
+  assert.deepEqual(buildTeams(room), [[0, 1], [2, 3]]);
+});
+
+test("host pairing works the same for bots", () => {
+  const room = roomOf(4);
+  free(room, 2);
+  free(room, 3);
+  addBot(room, 2);
+  addBot(room, 3);
+  assert.equal(hostPair(room, 0, 3), null);
+  assert.equal(hostPair(room, 2, 1), null);
+  assert.equal(partnerOf(room, 3), 0);
+  assert.equal(partnerOf(room, 2), 1);
+});
+
+test("host pairing refuses bad seats and players who already have a partner", () => {
+  const room = roomOf(4);
+  const empty = roomOf(4);
+  free(empty, 2);
+  assert.match(String(hostPair(empty, 0, 2)), /Both seats/);
+  assert.match(String(hostPair(room, 0, 0)), /different/);
+  assert.equal(hostPair(room, 0, 1), null);
+  assert.match(String(hostPair(room, 1, 2)), /already has a partner/);
+  assert.equal(partnerOf(room, 1), 0, "the existing pair is untouched");
+});
+
+test("host unpairing drops both sides and any pending pick", () => {
+  const room = roomOf(4);
+  hostPair(room, 0, 1);
+  assert.match(String(hostUnpair(room, 0, 2)), /not partners/);
+  assert.equal(hostUnpair(room, 1, 0), null);
+  assert.equal(partnerOf(room, 0), null);
+  assert.equal(partnerOf(room, 1), null);
+  assert.equal(pickOf(room, 0), null);
+  // Freed players can be paired again, either by the host or by each other.
+  assert.equal(hostPair(room, 0, 2), null);
+  assert.equal(proposePairing(room, 1, 3), null);
+  assert.equal(partnerOf(room, 1), null, "a human pick still waits for a reply");
 });

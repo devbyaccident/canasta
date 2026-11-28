@@ -71,6 +71,17 @@ export class Store {
         // values rather than breaking the load.
         room.rules = normalizeRules(room.rules).rules;
         if (room.game && !room.game.rules) room.game.rules = room.rules ?? DEFAULT_RULES;
+        // Games saved before discards were tagged rebuild that side-table from
+        // what is still known (only the top card's owner is unknowable).
+        if (room.game && !Array.isArray(room.game.discardSeats)) {
+          room.game.discardSeats = (room.game.discard ?? []).map(() => -1);
+          room.game.pileTakenBy = null;
+        }
+        for (const team of room.game?.teams ?? []) {
+          for (const meld of team.melds) {
+            if (meld.locked === undefined) meld.locked = meld.canasta === true;
+          }
+        }
         rooms.push(room);
       } catch {
         console.warn(`[store] could not load ${name}`);

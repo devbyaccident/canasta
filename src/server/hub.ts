@@ -20,6 +20,8 @@ import {
   buildTeams,
   createRoom,
   findSeatByToken,
+  hostPair,
+  hostUnpair,
   isSeated,
   pickOf,
   proposePairing,
@@ -319,6 +321,29 @@ export class Hub {
         return;
       }
 
+      case "pair-seats":
+      case "unpair-seats": {
+        const ctx = this.context(conn);
+        if (!ctx) return;
+        if (ctx.seat !== ctx.room.hostSeat) {
+          this.error(conn, "Only the host can pair players.");
+          return;
+        }
+        if (ctx.room.phase !== "lobby") {
+          this.error(conn, "Pairing is fixed once the game starts.");
+          return;
+        }
+        const pair = msg.t === "pair-seats" ? hostPair : hostUnpair;
+        const err = pair(ctx.room, msg.a, msg.b);
+        if (err) {
+          this.error(conn, err);
+          return;
+        }
+        this.persist(ctx.room);
+        this.broadcast(ctx.room);
+        return;
+      }
+
       case "start-game": {
         const ctx = this.context(conn);
         if (!ctx) return;
@@ -464,6 +489,11 @@ export class Hub {
         return;
       }
 
+      case "ping": {
+        this.send(conn, { t: "pong" });
+        return;
+      }
+
       default:
         this.error(conn, "Unknown message.");
     }
@@ -501,6 +531,9 @@ export class Hub {
     });
     this.send(conn, { t: "token", token });
     this.persist(room);
+    // A reconnect mid-turn keeps the game moving (a bot may be owed its turn
+    // if the socket dropped while the previous driver was ticking).
+    this.driveBots(room);
   }
 
   private context(conn: Conn): { room: Room; seat: number } | null {

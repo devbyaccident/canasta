@@ -59,6 +59,18 @@ export function mountRuleFields(root, initial) {
     field(bonuses, knob.label, knob.key, initial[knob.key], knob.min, knob.max);
   }
 
+  // Switch, not a number: doubles red-three points for a team holding all four.
+  const redDouble = document.createElement("label");
+  redDouble.className = "field rule-field switch-field";
+  const redText = document.createElement("span");
+  redText.textContent = "Double red threes when a team has all four";
+  const switchInput = document.createElement("input");
+  switchInput.type = "checkbox";
+  switchInput.checked = initial.redThreeDoubled === true;
+  redDouble.append(redText, switchInput);
+  bonuses.append(redDouble);
+  inputs.set("redThreeDoubled", switchInput);
+
   const shapes = group("Meld shapes");
   for (const knob of RULE_KNOBS.filter((k) => SHAPE.test(k.key))) {
     field(shapes, knob.label, knob.key, initial[knob.key], knob.min, knob.max);
@@ -70,13 +82,19 @@ export function mountRuleFields(root, initial) {
       const value = key.startsWith("boardThresholds.")
         ? clean.boardThresholds[Number(key.split(".")[1])]
         : clean[key];
-      if (document.activeElement !== input) input.value = String(value);
+      if (document.activeElement === input) continue;
+      if (input.type === "checkbox") input.checked = value === true;
+      else input.value = String(value);
     }
   };
 
   const read = () => {
     const raw = { boardThresholds: [] };
     for (const [key, input] of inputs) {
+      if (input.type === "checkbox") {
+        raw[key] = input.checked;
+        continue;
+      }
       const value = Number(input.value);
       if (key.startsWith("boardThresholds.")) raw.boardThresholds[Number(key.split(".")[1])] = value;
       else raw[key] = value;
@@ -94,5 +112,6 @@ export function mountRuleFields(root, initial) {
 export function describeRules(rules) {
   const r = normalizeRules(rules).rules;
   const [a, b, c] = r.boardThresholds;
-  return `Target ${r.targetScore} · hand ${r.handSize} · opens ${a}/${b}/${c}`;
+  const reds = r.redThreeDoubled ? " · red 3s double ×4" : "";
+  return `Target ${r.targetScore} · hand ${r.handSize} · opens ${a}/${b}/${c}${reds}`;
 }
