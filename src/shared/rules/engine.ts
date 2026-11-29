@@ -219,8 +219,11 @@ function dealRound(game: GameState, seed: number, deck?: Card[]): void {
   }
 
   // First card of the discard pile. A red 3 (and anything it uncovers) is
-  // revealed: red 3s always score, so they never sit on the pile. It counts
-  // for the team that owns the top of the stock in rotation.
+  // revealed: red 3s always score, so they never sit on the pile. A wild is
+  // put back and the stock reshuffled: a 2 or joker on the pile could never be
+  // taken, and it would block the first draw. It counts for the team that owns
+  // the top of the stock in rotation.
+  let reshuffles = 0;
   while (true) {
     const first = cards.pop();
     if (!first) break;
@@ -229,6 +232,12 @@ function dealRound(game: GameState, seed: number, deck?: Card[]): void {
       const owner = game.seatTeams[next] === 0 ? 0 : next;
       game.redThrees.push({ seat: owner, card: first });
       dealtReds++;
+      continue;
+    }
+    // A deck of nothing but wilds and red 3s cannot happen in a real deck;
+    // the guard keeps a bad dev deal from looping.
+    if (isWild(first) && reshuffles++ < 200) {
+      cards = shuffle([first, ...cards]);
       continue;
     }
     game.discard = [first];
@@ -378,7 +387,7 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
       // One lay or several: the first entry is the action itself, the rest
       // follow in order. The first refusal ends the action: every lay already
       // staged goes back off the table, so a list is all or nothing.
-      const lays = [{ meldId: action.meldId, rank: action.rank, cardIds: action.cardIds, shape: action.shape, startSuit: action.startSuit }, ...(action.lays ?? [])];
+      const lays = [{ meldId: action.meldId, rank: action.rank, cardIds: action.cardIds, shape: action.shape, startSuit: action.startSuit, wildSlots: action.wildSlots }, ...(action.lays ?? [])];
       const team = teamOf(game, seat);
       const before = team.melds.slice();
       const beforeValue = team.meldValue;
@@ -393,6 +402,7 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
         const err = placeMeld(game, seat, lay.meldId, lay.rank, lay.cardIds, {
           shape: lay.shape,
           startSuit: lay.startSuit,
+          wildSlots: lay.wildSlots,
           deferOpening: i < lays.length - 1,
         });
         if (err) {
@@ -481,7 +491,7 @@ function placeMeld(
   meldId: string | null,
   rank: Rank,
   cardIds: string[],
-  form: { shape?: MeldShape; startSuit?: Suit; deferOpening?: boolean } = {},
+  form: { shape?: MeldShape; startSuit?: Suit; wildSlots?: Record<string, Rank>; deferOpening?: boolean } = {},
 ): string | null {
   if (game.stage !== "mustMeldOrDiscard") return "Draw a card first.";
   if (cardIds.length === 0) return "Select at least one card.";
@@ -526,13 +536,15 @@ function placeMeld(
       );
       if (already) return "Your team already has that run on the table.";
     }
-    const shapeErr = validateMeldShape(game.rules, rank, cards, shape === "run" ? { startSuit: form.startSuit } : undefined);
+    const slots = shape === "run" && form.wildSlots && Object.keys(form.wildSlots).length > 0 ? form.wildSlots : undefined;
+    const shapeErr = validateMeldShape(game.rules, rank, cards, shape === "run" ? { startSuit: form.startSuit, wildSlots: slots } : undefined);
     if (shapeErr) return shapeErr;
   } else {
     if (!existingMeld) return "That lay is not on your team's table.";
     if (existingMeld.locked) return "That canasta is closed.";
     if (!isRunShape(existingMeld.shape) && existingMeld.rank !== rank) return `That lay is ${existingMeld.rank}s.`;
-    const addErr = validateAddToMeld(game.rules, existingMeld, cards);
+    const addSlots = form.wildSlots && Object.keys(form.wildSlots).length > 0 ? form.wildSlots : undefined;
+    const addErr = validateAddToMeld(game.rules, existingMeld, cards, addSlots);
     if (addErr) return addErr;
   }
 
@@ -545,14 +557,17 @@ function placeMeld(
   const previousCards = existingMeld ? existingMeld.cards : null;
   const previousCanasta = existingMeld ? existingMeld.canasta : false;
   const previousLocked = existingMeld ? existingMeld.locked : false;
+  const previousSlots = existingMeld?.wildSlots;
   if (meldId === null) {
     const startSuit = shape === "run" ? (form.startSuit ?? (cards.find((c) => !isWild(c))!.suit as Suit)) : undefined;
-    const staged = {
+    const slots = shape === "run" && form.wildSlots && Object.keys(form.wildSlots).length > 0 ? form.wildSlots : undefined;
+    const staged: Meld = {
       id: randomId(),
       rank,
       shape,
       ...(startSuit ? { startSuit } : {}),
-      cards: shape === "run" ? sortRun(cards) : sortMeld(cards),
+      ...(slots ? { wildSlots: slots } : {}),
+      cards: shape === "run" ? sortRun(cards, slots) : sortMeld(cards),
       canasta: isCanasta(game.rules, { cards, shape }),
       locked: isCanasta(game.rules, { cards, shape }),
       closed: true,
@@ -560,8 +575,11 @@ function placeMeld(
     team.melds.push(staged);
   } else {
     const meld = existingMeld!;
+    if (isRunShape(meld.shape) && form.wildSlots && Object.keys(form.wildSlots).length > 0) {
+      meld.wildSlots = { ...(meld.wildSlots ?? {}), ...form.wildSlots };
+    }
     meld.cards = isRunShape(meld.shape)
-      ? sortRun([...meld.cards, ...cards])
+      ? sortRun([...meld.cards, ...cards], meld.wildSlots)
       : sortMeld([...meld.cards, ...cards]);
     meld.canasta = isCanasta(game.rules, meld);
     if (meld.canasta) meld.locked = true;
@@ -573,6 +591,8 @@ function placeMeld(
       existingMeld.cards = previousCards!;
       existingMeld.canasta = previousCanasta;
       existingMeld.locked = previousLocked;
+      if (previousSlots) existingMeld.wildSlots = previousSlots;
+      else delete existingMeld.wildSlots;
     }
     team.meldValue = previousMeldValue;
     team.onBoard = previousOnBoard;

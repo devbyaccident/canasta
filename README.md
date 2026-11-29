@@ -128,12 +128,15 @@ defaults, not a single official standard.
   wilds**.
 - **Runs**: three or more cards of one suit in order, from 3 up to the king. A
   wild may sit anywhere — a gap in the middle or either end — so K-Joker-J is a
-  legal run of J–K. A run grows at either end, or into a hole a wild left
-  inside it (add the Q to K-Joker-J). Aces are left out of runs, because a wild 2 would
+  legal run of J–K. When a run is laid its wilds are told which card they stand
+  for, so Q-J-Joker can read as 10-J-Q or J-Q-K. A run grows at either end, or
+  into a hole a wild left inside it (add the Q to K-Joker-J). Aces are left out of runs, because a wild 2 would
   make A-2-3-4-5 ambiguous. A run of canasta size is a canasta like any other,
   and a wild in a run is taken by the card it stands for, in that suit.
 - **Lays in a turn**: lay as many as you like; the table shows a running total
   against the opening minimum, so several small lays can open together.
+- **The discard pile** starts on a natural card: a 2 or joker dealt to it is
+  shuffled back into the stock.
 - **Red 3s** score 100 and are replaced from the stock with an extra draw (which
   can cascade).
 - **Black 3s** cannot be laid; discarding one blocks the discard pile.

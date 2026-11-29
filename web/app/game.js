@@ -4,7 +4,7 @@ import { cardEl, cardBack, rankText, describe, sortHand, seatName, runLabel, RUN
 import { enablePush, registerServiceWorker } from "./push.js";
 import { applyAction, bestMove, gameFromView, hasLegalMeld } from "../shared/rules/engine.js";
 import { takesRunCard } from "../shared/rules/run-slots.js";
-import { boardThreshold } from "../shared/rules/validate.js";
+import { boardThreshold, sortRun } from "../shared/rules/validate.js";
 import { installDrag, installDragStyles } from "./drag.js";
 import { loadPrefs } from "./rules.js";
 
@@ -30,6 +30,8 @@ const state = {
   draft: [],
   /** Card ids in the player's own preferred order; unknown cards sort in. */
   order: [],
+  /** Runs: the rank each selected wild stands for, keyed by card id. */
+  runWilds: {},
 };
 
 // ---------------------------------------------------------------------------
@@ -351,6 +353,11 @@ function render() {
         label.textContent = `Laying ${rank ? `${rankText(rank)}s` : "…"} — ${selectedValue()} points`;
       }
       head.append(label);
+      // A run's wilds need a place. Each one starts on the next free rank and
+      // the player can move it to any other open rank (the ends included).
+      if (shape === "run" && selectedCards().some((c) => c.rank === "2" || c.rank === "JOKER")) {
+        head.append(wildPicker());
+      }
       {
         const shapes = document.createElement("div");
         shapes.className = "shape-chips";
@@ -873,6 +880,7 @@ function renderHand(g, mySeat) {
         if (!myTurn) return;
         if (state.selected.has(card.id)) {
           state.selected.delete(card.id);
+          delete state.runWilds[card.id];
         } else {
           state.selected.add(card.id);
         }
@@ -1091,20 +1099,99 @@ function runShapeSuit() {
   return suit;
 }
 
-/** Cards in run order, wilds where they fill the gaps. */
+/**
+ * Cards in run order, wilds where they fill the gaps. A wild the player has
+ * placed goes on the rank it was told to; the rest fill interior holes first,
+ * then hang on the low end, then the high end. `wildSlots` may be partial: the
+ * editor fills it in as the player chooses.
+ */
 function selectedRun() {
   const naturals = selectedNaturals().sort((a, b) => runIndex(a.rank) - runIndex(b.rank) || a.id.localeCompare(b.id));
   const wilds = selectedCards().filter((c) => c.rank === "2" || c.rank === "JOKER").sort((a, b) => (a.rank === "2" ? -1 : 1) - (b.rank === "2" ? -1 : 1));
   const out = [];
-  for (let i = 0; i < naturals.length; i++) {
-    out.push(naturals[i]);
-    const next = naturals[i + 1];
-    if (!next) continue;
-    // A gap of one rank takes a wild; a bigger gap is not a run.
-    const gap = runIndex(next.rank) - runIndex(naturals[i].rank);
-    if (gap === 2 && wilds.length) out.push(wilds.shift());
+  const placed = [];
+  const free = [];
+  for (const w of wilds) {
+    const rank = state.runWilds[w.id];
+    if (rank) placed.push(w);
+    else free.push(w);
   }
-  return { cards: out, wildsLeft: wilds };
+  const used = new Set(naturals.map((c) => c.rank));
+  out.push(...naturals);
+  // Stated wilds first: each must sit on a rank no natural holds.
+  for (const w of placed) {
+    const rank = state.runWilds[w.id];
+    if (used.has(rank)) continue;
+    used.add(rank);
+    out.push(w);
+  }
+  // Then the gaps: one rank between two naturals.
+  const sorted = [...naturals, ...placed.filter((w) => used.has(state.runWilds[w.id]))];
+  sorted.sort((a, b) => runIndex(a.rank) - runIndex(b.rank));
+  for (let i = 0; i < sorted.length; i++) {
+    const next = sorted[i + 1];
+    if (!next) continue;
+    const gap = runIndex(next.rank) - runIndex(sorted[i].rank);
+    if (gap > 2) continue;
+    if (gap === 2) {
+      const hole = RUN_RANK_ORDER[runIndex(sorted[i].rank) + 1];
+      if (used.has(hole)) continue;
+      const wild = free.shift();
+      if (!wild) continue;
+      used.add(hole);
+      out.push(wild);
+    }
+  }
+  // Then the ends: below the low natural, then above the high one.
+  const ranks = [...used].map((r) => runIndex(r)).filter((i) => i >= 0);
+  let low = ranks.length ? Math.min(...ranks) : 0;
+  let high = ranks.length ? Math.max(...ranks) : 0;
+  while (free.length && low > 0) {
+    low--;
+    used.add(RUN_RANK_ORDER[low]);
+    out.push(free.shift());
+  }
+  while (free.length && high < RUN_RANK_ORDER.length - 1) {
+    high++;
+    used.add(RUN_RANK_ORDER[high]);
+    out.push(free.shift());
+  }
+  return { cards: out, wildsLeft: free, placed };
+}
+
+/**
+ * Every wild in the selection, with the rank it stands for. A wild the player
+ * chose keeps that rank; an unplaced one takes the next free place, so the
+ * editor reads Joker as Q straight away and the player only has to change it
+ * when they want it somewhere else.
+ */
+function runWildPlan() {
+  const naturals = selectedNaturals();
+  const wilds = selectedCards().filter((c) => c.rank === "2" || c.rank === "JOKER");
+  const used = new Set(naturals.map((c) => c.rank));
+  const plan = [];
+  for (const w of wilds) {
+    const want = state.runWilds[w.id];
+    if (want && !used.has(want)) {
+      used.add(want);
+      plan.push({ wild: w, rank: want, chosen: true });
+    }
+  }
+  for (const w of wilds) {
+    if (plan.some((p) => p.wild.id === w.id)) continue;
+    plan.push({ wild: w, rank: null, chosen: false });
+  }
+  return { plan, used };
+}
+
+/** The ranks a wild could stand in for: every rank no natural already holds. */
+function openRunRanks() {
+  const { used } = runWildPlan();
+  const ranks = [];
+  for (let i = 0; i < RUN_RANK_ORDER.length; i++) {
+    if (!used.has(RUN_RANK_ORDER[i])) ranks.push(RUN_RANK_ORDER[i]);
+  }
+  return ranks;
 }
 
 /** The lay the editor currently describes, or a message saying why it can't. */
@@ -1116,12 +1203,48 @@ function layFromSelection() {
     if (wildsLeft.length) return { error: "Those wilds do not fit in the run." };
     const low = cards.find((c) => c.rank !== "2" && c.rank !== "JOKER");
     if (!low) return { error: "Select at least one natural card for a run." };
-    return { lay: { rank: low.rank, cardIds: cards.map((c) => c.id), shape: "run", startSuit: suit } };
+    const wildSlots = wildSlotsFor(cards);
+    return {
+      lay: {
+        rank: low.rank,
+        cardIds: cards.map((c) => c.id),
+        shape: "run",
+        startSuit: suit,
+        ...(Object.keys(wildSlots).length ? { wildSlots } : {}),
+      },
+    };
   }
   const rank = guessedRank();
   if (!rank) return { error: "Select at least one card." };
   if (rank === "3") return { error: "Threes cannot be laid." };
   return { lay: { rank, cardIds: [...state.selected] } };
+}
+
+/**
+ * The rank each wild of a run stands for, keyed by card id. Wilds the player
+ * placed keep their choice; the rest take the hole the run leaves them.
+ */
+function wildSlotsFor(cards) {
+  const out = {};
+  const naturals = new Set(cards.filter((c) => c.rank !== "2" && c.rank !== "JOKER").map((c) => c.rank));
+  for (const c of cards) {
+    if (c.rank !== "2" && c.rank !== "JOKER") continue;
+    const chosen = state.runWilds[c.id];
+    if (chosen && !naturals.has(chosen)) out[c.id] = chosen;
+  }
+  // A wild without a choice fills a hole between two naturals of the run.
+  for (const c of cards) {
+    if (c.rank !== "2" && c.rank !== "JOKER") continue;
+    if (out[c.id]) continue;
+    const at = cards.indexOf(c);
+    const before = cards.slice(0, at).reverse().find((k) => k.rank !== "2" && k.rank !== "JOKER");
+    const after = cards.slice(at + 1).find((k) => k.rank !== "2" && k.rank !== "JOKER");
+    if (!before || !after) continue;
+    const from = runIndex(before.rank);
+    const to = runIndex(after.rank);
+    if (to - from === 2) out[c.id] = RUN_RANK_ORDER[from + 1];
+  }
+  return out;
 }
 
 /**
@@ -1187,6 +1310,65 @@ function draftPanel() {
   return box;
 }
 
+/**
+ * A row of rank pickers, one per wild in the run being built. Each chip shows
+ * the rank that wild takes, so Q-J-Joker reads "Joker as K" and one tap moves
+ * it to the other end.
+ */
+function wildPicker() {
+  const box = document.createElement("div");
+  box.className = "wild-picker";
+  const { plan } = runWildPlan();
+  const ranks = openRunRanks();
+  const { cards } = selectedRun();
+  for (const entry of plan) {
+    const row = document.createElement("div");
+    row.className = "wild-row";
+    const name = document.createElement("span");
+    name.className = "wild-name";
+    // Which place this wild actually ends up in, after gaps take priority.
+    const at = cards.findIndex((c) => c.id === entry.wild.id);
+    const asRank = at >= 0 ? runRankAfter(cards, at) : entry.rank;
+    name.textContent = `${rankText(entry.wild.rank === "2" ? "2" : "JOKER")} as ${asRank ? rankText(asRank) : "?"}`;
+    row.append(name);
+    const chips = document.createElement("div");
+    chips.className = "wild-chips";
+    for (const rank of ranks) {
+      const chip = button(rankText(rank));
+      const on = entry.chosen ? state.runWilds[entry.wild.id] === rank : false;
+      chip.className = on ? "chip on" : "chip";
+      chip.setAttribute("aria-pressed", String(on));
+      chip.addEventListener("click", () => {
+        state.runWilds[entry.wild.id] = rank;
+        render();
+      });
+      chips.append(chip);
+    }
+    row.append(chips);
+    box.append(row);
+  }
+  return box;
+}
+
+/** The rank a wild fills once the run is built, with the editor's choices. */
+function runRankAfter(cards, at) {
+  const card = cards[at];
+  if (card.rank !== "2" && card.rank !== "JOKER") return card.rank;
+  return runRankInBuilt(sortRun(cards, wildSlotsFor(cards)), card.id);
+}
+
+/** The place a wild holds in a sorted run, read from its rank slot. */
+function runRankInBuilt(built, id) {
+  // sortRun puts each wild where it fills: the index tells us the rank if we
+  // know the run's low end.
+  const idx = built.findIndex((c) => c.id === id);
+  if (idx < 0) return null;
+  const low = built.find((c) => c.rank !== "2" && c.rank !== "JOKER");
+  if (!low) return null;
+  const start = runIndex(low.rank) - built.indexOf(low);
+  return RUN_RANK_ORDER[start + idx] ?? null;
+}
+
 function sendLays(lays) {
   const [first, ...rest] = lays;
   send({
@@ -1196,13 +1378,15 @@ function sendLays(lays) {
     cardIds: first.cardIds,
     ...(first.shape ? { shape: first.shape } : {}),
     ...(first.startSuit ? { startSuit: first.startSuit } : {}),
-    ...(rest.length ? { lays: rest.map((l) => ({ meldId: null, rank: l.rank, cardIds: l.cardIds, ...(l.shape ? { shape: l.shape } : {}), ...(l.startSuit ? { startSuit: l.startSuit } : {}) })) } : {}),
+    ...(first.wildSlots ? { wildSlots: first.wildSlots } : {}),
+    ...(rest.length ? { lays: rest.map((l) => ({ meldId: null, rank: l.rank, cardIds: l.cardIds, ...(l.shape ? { shape: l.shape } : {}), ...(l.startSuit ? { startSuit: l.startSuit } : {}), ...(l.wildSlots ? { wildSlots: l.wildSlots } : {}) })) } : {}),
   });
 }
 
 function clearDraft() {
   state.draft = [];
   state.selected.clear();
+  state.runWilds = {};
   state.mode = "idle";
   state.newShape = "set";
 }

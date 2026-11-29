@@ -77,6 +77,12 @@ export interface Meld {
   shape?: MeldShape;
   /** Runs: the lowest card of the run is its rank/suit; wilds fill gaps. */
   startSuit?: Suit;
+  /**
+   * Runs: the rank each wild fills, keyed by card id. Absent on old saves and
+   * on lays made before this field, where the rank is worked out from the
+   * naturals (interior holes first, then the ends).
+   */
+  wildSlots?: Record<string, Rank>;
   /** Card ids in display order (wilds are ordered after naturals). */
   cards: Card[];
   /** True once the meld holds 7+ cards. */
@@ -202,10 +208,15 @@ export type ClientAction =
     shape?: MeldShape;
     startSuit?: Suit;
     /**
+     * Runs: the rank each wild in `cardIds` fills, keyed by card id. Without
+     * it the engine fills interior holes first, then the ends.
+     */
+    wildSlots?: Record<string, Rank>;
+    /**
      * More lays to make in the same action, after this one. Used to open with
      * several lays at once; the whole list is applied or nothing is.
      */
-    lays?: Array<{ meldId: string | null; rank: Rank; cardIds: string[]; shape?: MeldShape; startSuit?: Suit }>;
+    lays?: Array<{ meldId: string | null; rank: Rank; cardIds: string[]; shape?: MeldShape; startSuit?: Suit; wildSlots?: Record<string, Rank> }>;
   }
   | { type: "discard"; cardId: string }
   | { type: "go-out" }

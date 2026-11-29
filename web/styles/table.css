@@ -636,6 +636,56 @@
   color: #fff;
 }
 
+/* Picking the place a wild fills in a run. */
+.wild-picker {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 6px;
+  padding: 6px 0 2px;
+}
+
+.wild-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wild-name {
+  flex: 0 0 auto;
+  font-weight: 600;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.85);
+  min-width: 5.5em;
+}
+
+.wild-chips {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.wild-chips .chip {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 999px;
+  min-height: 34px;
+  min-width: 34px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.8);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wild-chips .chip.on {
+  background: rgba(255, 255, 255, 0.3);
+  color: #fff;
+}
+
 /* Round over ------------------------------------------------------------- */
 
 .sheet {

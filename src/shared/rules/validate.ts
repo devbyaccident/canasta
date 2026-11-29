@@ -83,13 +83,15 @@ export interface RunSpan {
 
 /**
  * Work out where the naturals of run `cards` sit and what each wild fills.
- * Every natural must share `suit` if one is given. Wilds fill the holes inside
- * the run first; any wild beyond that fills the ends (below the low end, then
- * above the high end), so 2 naturals + 1 wild reads as J + Joker(Q) below it
- * or Joker(Q) + K above it. Returns null when no reading is legal — callers
- * turn that into a message, since "which hole" depends on the attempt.
+ * Every natural must share `suit` if one is given. When `wildSlots` names the
+ * rank each wild fills, that is used and the run must be unbroken around it.
+ * Otherwise wilds fill the holes inside the run first; any wild beyond that
+ * fills the ends (below the low end, then above the high end), so 2 naturals +
+ * 1 wild reads as J + Joker(Q) below it or Joker(Q) + K above it. Returns null
+ * when no reading is legal — callers turn that into a message, since "which
+ * hole" depends on the attempt.
  */
-export function runSpan(cards: Card[], suit?: Suit): RunSpan | null {
+export function runSpan(cards: Card[], suit?: Suit, wildSlots?: Record<string, Rank>): RunSpan | null {
   const naturals = cards.filter((c) => !isWild(c));
   const wilds = cards.filter(isWild);
   if (naturals.length === 0) return null;
@@ -101,6 +103,31 @@ export function runSpan(cards: Card[], suit?: Suit): RunSpan | null {
   let low = Math.min(...idx);
   let high = Math.max(...idx);
   const slots: number[] = [];
+  if (wildSlots && wilds.length > 0) {
+    // Every wild must be placed by the player, and the run must be unbroken
+    // from its lowest to its highest card with each wild where it was put.
+    const stated: number[] = [];
+    for (const w of wilds) {
+      const rank = wildSlots[w.id];
+      if (rank === undefined) return null;
+      const at = runRankIndex(rank);
+      if (at < 0) return null;
+      stated.push(at);
+    }
+    if (new Set(stated).size !== stated.length) return null;
+    if (stated.some((at) => unique.has(at))) return null;
+    low = Math.min(low, ...stated);
+    high = Math.max(high, ...stated);
+    if (high - low + 1 !== unique.size + stated.length) return null;
+    slots.push(...stated);
+    slots.sort((a, b) => a - b);
+    return {
+      low: RUN_RANKS[low]!,
+      high: RUN_RANKS[high]!,
+      naturals: RUN_RANKS.filter((_, i) => unique.has(i)),
+      wildRanks: slots.map((i) => RUN_RANKS[i]!),
+    };
+  }
   for (let i = low + 1; i < high; i++) {
     if (!unique.has(i)) slots.push(i);
   }
@@ -137,8 +164,8 @@ export function runBounds(cards: Card[]): { low: Rank; high: Rank } | null {
 }
 
 /** Order a run's cards low to high, each wild where it fills a hole. */
-export function sortRun(cards: Card[]): Card[] {
-  const span = runSpan(cards);
+export function sortRun(cards: Card[], wildSlots?: Record<string, Rank>): Card[] {
+  const span = runSpan(cards, undefined, wildSlots);
   if (!span) {
     const naturals = cards.filter((c) => !isWild(c)).sort(compareRun);
     return [...naturals, ...cards.filter(isWild).sort(compareRun)];
@@ -147,11 +174,17 @@ export function sortRun(cards: Card[]): Card[] {
   const wilds = cards.filter(isWild).slice();
   const out: Card[] = [];
   // The span already covers end wilds, so every slot is either a natural or
-  // one wild's landing spot.
+  // one wild's landing spot. A stated wild goes to the rank it names.
   for (let i = runRankIndex(span.low); i <= runRankIndex(span.high); i++) {
     const rank = RUN_RANKS[i]!;
     const natural = naturals.get(rank);
-    out.push(natural ?? wilds.shift()!);
+    if (natural) {
+      out.push(natural);
+      continue;
+    }
+    const namedAt = wildSlots ? wilds.findIndex((w) => wildSlots[w.id] === rank) : -1;
+    const pick = namedAt >= 0 ? wilds.splice(namedAt, 1)[0]! : wilds.shift()!;
+    out.push(pick);
   }
   out.push(...wilds);
   return out;
@@ -164,12 +197,15 @@ function compareRun(a: Card, b: Card): number {
 /**
  * A run: 3 or more cards of one suit in order. Wilds may sit anywhere — a gap
  * in the middle or either end — and the only rule that ties a lay to its
- * wilds is the same one sets use: more naturals than wilds.
+ * wilds is the same one sets use: more naturals than wilds. When `wildSlots`
+ * names the rank each wild fills, those ranks are checked instead of being
+ * worked out.
  */
 export function validateRunShape(
   rules: GameRules,
   cards: Card[],
   startSuit?: Suit,
+  wildSlots?: Record<string, Rank>,
 ): string | null {
   const naturals = cards.filter((c) => !isWild(c));
   const wilds = cards.filter((c) => isWild(c));
@@ -194,6 +230,53 @@ export function validateRunShape(
   if (wilds.length > room) {
     return "Those wilds do not fit in the run: there is no gap left for them.";
   }
+  return checkWildSlots(naturals, wilds, wildSlots) ?? checkStatedSpan(naturals, wilds, wildSlots);
+}
+
+/**
+ * A stated run must be unbroken from its lowest to its highest card: wilds
+ * cannot leave a gap between them, and only the ends may be open.
+ */
+function checkStatedSpan(naturals: Card[], wilds: Card[], wildSlots?: Record<string, Rank>): string | null {
+  if (!wildSlots || wilds.length === 0) return null;
+  const taken = [
+    ...naturals.map((c) => runRankIndex(c.rank)),
+    ...wilds.map((w) => runRankIndex(wildSlots[w.id]!)),
+  ].filter((i) => i >= 0);
+  if (taken.length === 0) return null;
+  const low = Math.min(...taken);
+  const high = Math.max(...taken);
+  if (high - low + 1 !== taken.length) {
+    return "A run cannot skip a card: move the wild to fill the gap, or put it at an end.";
+  }
+  return null;
+}
+
+/**
+ * When a run's wilds name the rank each one fills, every wild must name one
+ * and no two cards may claim the same rank. The named ranks come from the run
+ * itself, so a wild cannot stand in for the 2 or the ace. Without the map the
+ * span decides, as `runSpan` does.
+ */
+export function checkWildSlots(
+  naturals: Card[],
+  wilds: Card[],
+  wildSlots?: Record<string, Rank>,
+): string | null {
+  if (!wildSlots) return null;
+  const named = wilds.filter((w) => wildSlots[w.id] !== undefined);
+  if (named.length !== wilds.length) {
+    return "Tell the game which card each wild stands for.";
+  }
+  const claimed = new Map<number, string>();
+  for (const c of naturals) claimed.set(runRankIndex(c.rank), c.id);
+  for (const w of wilds) {
+    const at = runRankIndex(wildSlots[w.id]!);
+    if (at < 0) return "A wild cannot stand in for the 2 or the ace in a run.";
+    const taken = claimed.get(at);
+    if (taken !== undefined) return "Two cards cannot fill the same place in a run.";
+    claimed.set(at, w.id);
+  }
   return null;
 }
 
@@ -206,10 +289,10 @@ export function validateMeldShape(
   rules: GameRules,
   rank: Rank,
   cards: Card[],
-  run?: { startSuit?: Suit },
+  run?: { startSuit?: Suit; wildSlots?: Record<string, Rank> },
 ): string | null {
   if (run) {
-    return validateRunShape(rules, cards, run.startSuit);
+    return validateRunShape(rules, cards, run.startSuit, run.wildSlots);
   }
   const naturals = cards.filter((c) => !isWild(c));
   const wilds = cards.filter((c) => isWild(c));
@@ -258,21 +341,29 @@ export function validateAddToMeld(
   rules: GameRules,
   meld: Meld,
   cards: Card[],
+  wildSlots?: Record<string, Rank>,
 ): string | null {
   if (meld.cards.length === 0) return "That lay is empty.";
   if (isRunShape(meld.shape)) {
     const combined = [...meld.cards, ...cards];
+    const allSlots = { ...(meld.wildSlots ?? {}), ...(wildSlots ?? {}) };
+    const hasSlots = Object.keys(allSlots).length > 0;
     const wilds = combined.filter(isWild).length;
     const naturals = combined.length - wilds;
     if (combined.length > rules.maxMeldSize) {
       return `A lay cannot grow beyond ${rules.maxMeldSize} cards.`;
     }
     const suit = meld.startSuit ?? meld.cards.find((c) => !isWild(c))?.suit;
-    // A wild may only take a gap: an end that is still missing its card.
-    // Adding it inside a full run would rewrite card values already counted.
-    const span = runSpan(combined);
-    if (wilds > 0 && span && wilds > span.wildRanks.length) {
-      return "A wild may only fill a gap in the run.";
+    // Every wild in the finished run must have a place. A wild that names its
+    // rank is checked against that rank; one that does not needs a hole.
+    if (hasSlots) {
+      const slotErr = checkWildSlots(combined.filter((c) => !isWild(c)), combined.filter(isWild), allSlots);
+      if (slotErr) return slotErr;
+    } else {
+      const span = runSpan(combined);
+      if (wilds > 0 && span && wilds > span.wildRanks.length) {
+        return "A wild may only fill a gap in the run.";
+      }
     }
     for (const card of cards) {
       if (card.rank === "3" && !isWild(card)) return "Threes cannot be laid.";
@@ -288,7 +379,7 @@ export function validateAddToMeld(
     // next one at either end, or a hole a wild left inside. The cards below the
     // run's low read from the bottom up (9 then 10 under a J–K run), the cards
     // above its high from the top down.
-    const before = runSpan(meld.cards);
+    const before = runSpan(meld.cards, undefined, meld.wildSlots);
     if (!before) return "A run only grows at either end.";
     const low0 = runRankIndex(before.low);
     const high0 = runRankIndex(before.high);

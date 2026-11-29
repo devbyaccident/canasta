@@ -2,13 +2,14 @@
 
 import { isWild, sortHand } from "./cards.ts";
 import { canPickUpDiscard } from "./rules/engine.ts";
-import { runBounds } from "./rules/validate.ts";
+import { runBounds, runSpan } from "./rules/validate.ts";
 import type {
   Card,
   ClientView,
   GameState,
   GameView,
   MeldView,
+  Rank,
   Room,
   RoomView,
   Suit,
@@ -17,8 +18,10 @@ import type {
 const SUIT_GLYPH: Record<Suit, string> = { S: "♠", H: "♥", D: "♦", C: "♣" };
 
 /** "5–9 ♥" for a run, or its lowest card alone when it has one rank. */
-export function runLabel(cards: Card[]): string {
-  const bounds = runBounds(cards);
+export function runLabel(cards: Card[], wildSlots?: Record<string, Rank>): string {
+  // A stated wild sits outside the naturals, so the span has to include it.
+  const stated = wildSlots && Object.keys(wildSlots).length > 0 ? runSpan(cards, undefined, wildSlots) : null;
+  const bounds = stated ? { low: stated.low, high: stated.high } : runBounds(cards);
   if (!bounds) return "";
   const suit: Suit | "J" | undefined = cards.find((c) => !isWild(c))?.suit;
   const glyph = suit && suit !== "J" ? ` ${SUIT_GLYPH[suit]}` : "";
@@ -89,7 +92,7 @@ export function buildGameView(game: GameState, viewer: number | null = null): Ga
       if (shape === "run") {
         const natural = m.cards.find((c) => !isWild(c) && c.rank !== "JOKER");
         view.startSuit = m.startSuit ?? (natural?.suit as Suit | undefined);
-        view.runLabel = runLabel(m.cards);
+        view.runLabel = runLabel(m.cards, m.wildSlots);
       }
       return view;
     }),

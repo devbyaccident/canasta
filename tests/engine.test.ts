@@ -5,7 +5,7 @@ import type { Card, Rank } from "../src/shared/types.ts";
 import { DEFAULT_RULES, MAX_LOG, applyAction, bestMove, createGame, gameFromView, hasLegalMeld, startNextRound, wildSwaps } from "../src/shared/rules/engine.ts";
 import { buildGameView, handSize, runLabel } from "../src/shared/view.ts";
 import { normalizeRules } from "../src/shared/rules/rules.ts";
-import { boardThreshold, defaultRules, maxWilds } from "../src/shared/rules/validate.ts";
+import { boardThreshold, defaultRules, maxWilds, runSpan } from "../src/shared/rules/validate.ts";
 import { canastaBonuses, meldPoints, scoreRound } from "../src/shared/rules/score.ts";
 
 // Real deck ids (see cards.ts): red-suit deck-0 cards are "KH"/"3D",
@@ -1087,7 +1087,9 @@ test("two naturals and a wild make a run, however the wild is read", () => {
   give(above, 0, [card("Q♠"), card("K♠"), card("JOKER"), card("4♣")]);
   const past = act(above, 0, runAction([card("Q♠"), card("K♠"), card("JOKER")], "S", "Q", above.seats[0]!.hand));
   assert.equal(past.ok, true, past.error);
-  assert.equal(runLabel(past.state!.teams[0]!.melds[0]!.cards), "Q–K ♠");
+  // Without a stated place the engine reads the wild as the queen, but once
+  // the label knows the stored slot it keeps the naturals' span.
+  assert.equal(runLabel(past.state!.teams[0]!.melds[0]!.cards, past.state!.teams[0]!.melds[0]!.wildSlots), "Q–K ♠");
 
   // But a lay never holds as many wilds as naturals: 1 natural + 2 wilds, or
   // 2 + 2, is refused by the same rule sets use.
@@ -1585,4 +1587,81 @@ test("a refused lay in a list drops the whole action", () => {
   // first, valid lay did not survive on the returned state (there is none).
   assert.deepEqual(game.teams[0]!.melds, before.teams[0]!.melds);
   assert.equal(game.seats[0]!.hand.length, 6);
+});
+
+// ---------------------------------------------------------------------------
+// Wilds: the pile, end runs, and choosing a wild's place
+// ---------------------------------------------------------------------------
+
+test("a wild is never dealt face up as the first pile card", () => {
+  // Stack the top of the deck so the first pile card would be a joker.
+  const deck = buildDeck();
+  const jokerAt = deck.findIndex((c) => c.rank === "JOKER");
+  const last = deck.length - 1;
+  [deck[jokerAt], deck[last]] = [deck[last]!, deck[jokerAt]!];
+  const game = newGame({ deck });
+  assert.equal(isWild(game.discard[0]!), false, "the pile must not open on a wild");
+  // Every card is still accounted for: one pile card, no wild lost.
+  const onTable = game.discard.length + game.stock.length + game.seats.reduce((n, s) => n + (s?.hand.length ?? 0), 0) + game.redThrees.length;
+  assert.equal(onTable, deck.length);
+});
+
+test("a run may hang a wild off either end, and the player picks which", () => {
+  const hand = [card("Q♠"), card("J♠"), card("JOKER"), card("7♣"), card("8♣")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  // Q-J-Joker as J-Q-K: the joker is the king above the queen.
+  const high = act(game, 0, {
+    type: "meld", meldId: null, rank: "J", cardIds: [card("J♠").id, card("Q♠").id, card("JOKER").id],
+    shape: "run", startSuit: "S", wildSlots: { [card("JOKER").id]: "K" },
+  } as any);
+  assert.equal(high.ok, true, high.error);
+  const run = high.state!.teams[0]!.melds[0]!;
+  assert.deepEqual(run.cards.map((c) => c.rank), ["J", "Q", "JOKER"]);
+  assert.equal(runSpan(run.cards, undefined, run.wildSlots)!.high, "K");
+
+  // The same cards as the 10, J, Q: the joker is the ten below.
+  const low = act(runTurn(hand), 0, {
+    type: "meld", meldId: null, rank: "10", cardIds: [card("J♠").id, card("Q♠").id, card("JOKER").id],
+    shape: "run", startSuit: "S", wildSlots: { [card("JOKER").id]: "10" },
+  } as any);
+  assert.equal(low.ok, true, low.error);
+  const lowRun = low.state!.teams[0]!.melds[0]!;
+  assert.deepEqual(lowRun.cards.map((c) => c.rank), ["JOKER", "J", "Q"]);
+});
+
+test("a stated wild must name a free rank, and every wild must be placed", () => {
+  const hand = [card("J♠"), card("Q♠"), card("JOKER"), card("7♣"), card("8♣")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const base = { type: "meld" as const, meldId: null, rank: "J" as const, cardIds: [card("J♠").id, card("Q♠").id, card("JOKER").id], shape: "run" as const, startSuit: "S" as const };
+  // The joker cannot be the J: a natural already holds that place.
+  const clash = act(game, 0, { ...base, wildSlots: { [card("JOKER").id]: "J" } });
+  assert.equal(clash.ok, false);
+  assert.match(String(clash.error), /same place|Two cards/);
+  // It cannot be the 2 or the ace either.
+  const ace = act(game, 0, { ...base, wildSlots: { [card("JOKER").id]: "A" } });
+  assert.equal(ace.ok, false);
+  // Without a choice the engine picks a place, so an empty map behaves as none.
+  const silent = act(game, 0, { ...base, wildSlots: {} });
+  assert.equal(silent.ok, true, silent.error);
+  // Picking a rank that is free but leaves a gap is refused: Q-J-Joker only
+  // works as the 10 or the king.
+  const gap = act(game, 0, { ...base, wildSlots: { [card("JOKER").id]: "8" } });
+  assert.equal(gap.ok, false);
+});
+
+test("a stated wild leaves a hole the right card fills", () => {
+  const hand = [card("Q♠"), card("J♠"), card("JOKER"), card("K♠"), card("7♣"), card("8♣")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const opened = act(game, 0, {
+    type: "meld", meldId: null, rank: "10", cardIds: [card("J♠").id, card("Q♠").id, card("JOKER").id],
+    shape: "run", startSuit: "S", wildSlots: { [card("JOKER").id]: "10" },
+  } as any);
+  assert.equal(opened.ok, true, opened.error);
+  const meldId = opened.state!.teams[0]!.melds[0]!.id;
+  // The joker is the 10, so the king goes straight on above the queen.
+  const king = act(opened.state!, 0, { type: "meld", meldId, rank: "10", cardIds: [card("K♠").id] });
+  assert.equal(king.ok, true, king.error);
 });
