@@ -62,6 +62,26 @@
   color: var(--ink);
 }
 
+/* The opening minimum, one band per tile, tucked under the rule's text. */
+.rules .thresholds {
+  gap: 6px;
+  margin: 6px 0 0;
+  overflow: visible;
+  padding: 0;
+  list-style: none;
+  font-size: 0.78rem;
+  flex-wrap: wrap;
+}
+
+.rules .thresholds li {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.22);
+  list-style: none;
+  white-space: nowrap;
+  border: 0;
+}
+
 .controls button.small {
   min-height: 44px;
   font-size: 0.85rem;
@@ -236,6 +256,9 @@
   padding: 0;
   position: relative;
   flex: 0 0 auto;
+  /* A deck is two dice-cups of card: corners stay square, so this is the one
+     place the page's `*` reset must not win. It also reaches shadow cards. */
+  box-sizing: border-box;
 }
 
 .card {
@@ -546,6 +569,32 @@
 .team-melds .score {
   color: var(--muted);
   font-weight: 500;
+}
+
+/* Red 3s a team has played: a tally on its strip, not plays on the table. */
+.red-three-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: -2px 0 6px;
+}
+
+/* A shadow host is a tall inline box by default: pin both axes. */
+.red-three-strip .card-view {
+  display: inline-block;
+  width: 32px;
+  height: 44px;
+  line-height: 0;
+  overflow: hidden;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
+.red-three-label {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  margin-left: 4px;
 }
 
 .meld-row {

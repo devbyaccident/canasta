@@ -1,6 +1,6 @@
 import { toast, clearToken } from "./net.js";
 import { onState, socket } from "./session.js";
-import { cardEl, cardBack, rankText, describe, sortHand, seatName, runLabel, RUN_RANK_ORDER } from "./cards.js";
+import { cardEl, cardBack, cardView, rankText, rankPlural, describe, sortHand, seatName, runLabel, RUN_RANK_ORDER } from "./cards.js";
 import { enablePush, registerServiceWorker } from "./push.js";
 import { applyAction, bestMove, gameFromView, pileTakeCount, topCardLays } from "../shared/rules/engine.js";
 import { takesRunCard } from "../shared/rules/run-slots.js";
@@ -187,6 +187,9 @@ globalThis.__canasta = {
   game: () => game(),
   me,
   view: () => state.app?.view ?? null,
+  // The table's own transient state, for tests: the draft, the selection and
+  // the editor's mode. Not sent to the server and not a player's business.
+  ui: () => state,
   // Browser tests patch the view and ask for a redraw through this.
   render,
   // ...and this, through the same door a click uses, so a faked click sends
@@ -464,7 +467,7 @@ function render() {
           : `Playing a run — ${selectedValue()} points`;
       } else {
         const rank = guessedRank();
-        label.textContent = `Playing ${rank ? `${rankText(rank)}s` : "…"} — ${selectedValue()} points`;
+        label.textContent = `Playing ${rank ? rankPlural(rank) : "…"} — ${selectedValue()} points`;
       }
       head.append(label);
       // A run's wilds need a place. Each one starts on the next free rank and
@@ -506,10 +509,10 @@ function render() {
       head.className = "meld-editor";
       const meld = findMeld(state.targetMeldId);
       const what = !meld
-        ? "a lay"
+        ? "a play"
         : meld.shape === "run"
           ? `the run ${meld.runLabel ?? runLabel(meld.cards)}`
-          : `${rankText(meld.rank)}s`;
+          : rankPlural(meld.rank);
       const label = document.createElement("span");
       label.textContent = state.selected.size
         ? `${selectedValue()} points onto ${what}`
@@ -595,7 +598,11 @@ function renderRuleFacts(g) {
     if (el) el.textContent = String(value);
   };
   text("#rule-open", r.boardThresholds.join("/"));
-  text("#rule-open-short", r.boardThresholds.join("/"));
+  text("#rule-open-short", boardThreshold(r, 0));
+  // The opening number, shown with the score band that asks for it.
+  text("#rule-open-low", boardThreshold(r, 0));
+  text("#rule-open-mid", boardThreshold(r, 1000));
+  text("#rule-open-high", boardThreshold(r, 1500));
   text("#rule-canasta-short", r.canastaSize);
   text("#rule-clean-short", r.cleanCanasta);
   text("#rule-closing-short", r.closingCanasta);
@@ -654,6 +661,26 @@ function renderMelds(g, mySeat) {
     head.innerHTML = `<span>${names || `Team ${teamIndex + 1}`}</span>
       <span class="score">${g.teamScores[teamIndex]} pts · table ${g.meldValues[teamIndex]}</span>`;
     section.append(head);
+    // Red 3s a team has played sit on its strip, in the order they were
+    // played. They are not plays on the table: nothing can be added to them,
+    // and their 100 never counted towards the team's opening.
+    const reds = (g.redThrees ?? []).filter((r) => (g.seatTeams[r.seat] ?? -1) === teamIndex);
+    if (reds.length) {
+      const strip = document.createElement("div");
+      strip.className = "red-three-strip";
+      for (const { seat, card } of reds) {
+        const view = cardView(card, { size: [32, 44] });
+        view.title = `${whoName(seat)} played ${describe(card)}`;
+        strip.append(view);
+      }
+      const label = document.createElement("span");
+      label.className = "red-three-label";
+      // The bonus is the room's, not a hard 100: the rules sheet says so.
+      const each = g.rules?.redThreeBonus ?? 100;
+      label.textContent = `Red 3s ×${reds.length} · ${reds.length * each}`;
+      strip.append(label);
+      section.append(strip);
+    }
     const row = document.createElement("div");
     row.className = "meld-row";
     if (melds.length === 0) {
@@ -670,7 +697,7 @@ function renderMelds(g, mySeat) {
       const top = document.createElement("div");
       top.className = "meld-label";
       const isRun = meld.shape === "run";
-      const label = isRun ? meld.runLabel ?? runLabel(meld.cards) : `${rankText(meld.rank)}s`;
+      const label = isRun ? meld.runLabel ?? runLabel(meld.cards) : rankPlural(meld.rank);
       // A canasta is complete: its cards turn face down on the table and the
       // label says so, since nothing can be taken or added to it any more.
       top.textContent = meld.canasta ? `${label} · canasta 🔒` : label;
@@ -817,7 +844,7 @@ function closeConfirm() {
 }
 
 function askTakeWild(meld, wild, swapCard) {
-  const where = meld.shape === "run" ? `the ${meld.runLabel ?? "run"}` : `the ${rankText(meld.rank)}s`;
+  const where = meld.shape === "run" ? `the ${meld.runLabel ?? "run"}` : `the ${rankPlural(meld.rank)}`;
   askConfirm({
     title: "Take this wild?",
     text: `Swap your ${describe(swapCard)} for the ${describe(wild)} in ${where}.`,
@@ -856,8 +883,8 @@ function openBestMove(start, seat, plan, discardId, claim = null) {
     const prefix = step.shape === "run"
       ? `New run ${runLabel(meldCards)}: `
       : step.meldId
-        ? `Add to ${step.rank}s: `
-        : `New ${step.rank}s: `;
+        ? `Add to ${rankPlural(step.rank)}: `
+        : `New ${rankPlural(step.rank)}: `;
     lines.push(`${prefix}${meldCards.map((c) => describe(c)).join(", ")} (${value} pts${canasta}${shape})`);
   }
   let discardCard = null;
@@ -1219,8 +1246,10 @@ function renderHand(g, mySeat) {
     if (red) {
       node.classList.toggle("red-three-showable", canShowRed);
       if (canShowRed) {
-        node.title = "Tap to show this red 3 for 100 and draw a replacement";
-        node.setAttribute("aria-label", `Show ${describe(card)} for 100`);
+        node.title = "Tap to play this red 3 for 100 and draw a replacement";
+        node.setAttribute("aria-label", `Play ${describe(card)} for 100`);
+      } else {
+        node.title = `${describe(card)} — threes never join a set or a run. This one is played on its own, once your team is on the board.`;
       }
     }
     node.classList.add("hand-card");
@@ -1538,7 +1567,11 @@ function layFromSelection() {
   }
   const rank = guessedRank();
   if (!rank) return { error: "Select at least one card." };
-  if (rank === "3") return { error: "Threes cannot be laid." };
+  if (rank === "3") {
+    return {
+      error: "Threes never join a set or a run. Tap a red 3 on its own to play it — once your team is on the board — and a black 3 can only be discarded.",
+    };
+  }
   return { lay: { rank, cardIds: [...state.selected] } };
 }
 
@@ -1600,6 +1633,17 @@ function draftNeeds() {
   return boardThreshold(g.rules, g.teamScores[teamIndex] ?? 0);
 }
 
+/** The score band that asks for this opening number, e.g. "once you have 1000". */
+function draftBand() {
+  const g = game();
+  const my = me();
+  if (!g || !my) return "";
+  const score = g.teamScores[g.seatTeams[my.seat]] ?? 0;
+  if (score >= 1500) return "from 1500 points";
+  if (score >= 1000) return "from 1000 points";
+  return "under 1000 points";
+}
+
 /** The drafted lays: a tile each you can drop, plus the opening total so far. */
 function draftPanel() {
   const box = document.createElement("div");
@@ -1615,8 +1659,8 @@ function draftPanel() {
   const drafted = new Set(state.draft.flatMap((lay) => lay.cardIds));
   const now = draftValue() + selectedValue(selectedCards().filter((c) => !drafted.has(c.id)));
   head.textContent = onBoard
-    ? `Draft: ${state.draft.length} lay${state.draft.length === 1 ? "" : "s"}, ${total} points`
-    : `Opening total ${now} / ${need}${now >= need ? " ✓ on the board" : " — keep going"}`;
+    ? `Draft: ${state.draft.length} play${state.draft.length === 1 ? "" : "s"}, ${total} points`
+    : `Opening total ${now} / ${need} (${draftBand()})${now >= need ? " ✓ on the board" : " — keep going"}`;
   if (!onBoard && total >= need) head.classList.add("ok");
   box.append(head);
   const row = document.createElement("div");
@@ -1626,8 +1670,8 @@ function draftPanel() {
     tile.type = "button";
     tile.className = "draft-tile";
     const cards = lay.cardIds.map((id) => me().hand.find((c) => c.id === id)).filter(Boolean);
-    tile.textContent = lay.shape === "run" ? `Run ${runLabel(cards)}` : `${rankText(lay.rank)}s ×${cards.length}`;
-    tile.title = "Remove this lay";
+    tile.textContent = lay.shape === "run" ? `Run ${runLabel(cards)}` : `${rankPlural(lay.rank)} ×${cards.length}`;
+    tile.title = "Remove this play";
     tile.addEventListener("click", () => {
       state.draft.splice(i, 1);
       render();
@@ -1828,9 +1872,11 @@ function fitsLay(meld, card) {
 const SUIT_WORD = { S: "spades", H: "hearts", D: "diamonds", C: "clubs" };
 
 function fitsLayError(meld, card) {
-  const what = meld.shape === "run" ? `the run ${meld.runLabel ?? ""}` : `${rankText(meld.rank)}s`;
+  const what = meld.shape === "run" ? `the run ${meld.runLabel ?? ""}` : rankPlural(meld.rank);
   if (meld.locked) return "That canasta is closed.";
-  if (card.rank === "3") return "Threes cannot be played.";
+  if (card.rank === "3") {
+    return `Threes never join a set or a run: a red 3 is played on its own, and a black 3 is only discarded.`;
+  }
   if (meld.shape === "run") {
     const suit = meld.startSuit ?? meld.cards.find((c) => c.rank !== "2" && c.rank !== "JOKER")?.suit;
     if (card.suit !== suit) {
@@ -1838,7 +1884,7 @@ function fitsLayError(meld, card) {
     }
     return `${describe(card)} does not sit at either end of ${what} or fill a gap in it. A run grows one card at a time, in its own suit.`;
   }
-  return `That play is ${what}; only ${rankText(meld.rank)}s (or a wild) can go on it.`;
+  return `That play is ${what}; only ${rankPlural(meld.rank)} (or a wild) can go on it.`;
 }
 
 function findMeld(id) {

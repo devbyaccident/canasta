@@ -141,21 +141,26 @@ defaults, not a single official standard.
   against the opening minimum, so several small plays can open together.
 - **The discard pile** starts on a natural card: a 2 or joker dealt to it is
   shuffled back into the stock.
-- **Red 3s** are not swept away on the deal: they stay in your hand until it is
-  your turn and your team is on the board. Tap one to show it — 100 for the
-  team and a replacement drawn from the stock straight away. A red 3 can be
-  taken with the pile (by showing it, once your team is on the board) and then
-  played the same way. One still in hand at the end costs 100.
-- **Threes are never played**: no set or run holds a red 3 or a black 3. A black
-  3 is only ever discarded, and it blocks the pile while it sits on top.
+- **Red 3s** are played on their own, not in a set or a run. They are not swept
+  away on the deal: a red 3 stays in your hand until it is your turn and your
+  team is on the board. Tap it to play it — 100 for the team and a replacement
+  drawn from the stock straight away — and it sits on your team's row for the
+  rest of the round. Its 100 goes to the score at once and **never counts
+  towards the opening total**. A red 3 on top of the pile can be taken by playing
+  it, once your team is on the board, and the rest of the pile comes with it. One
+  still in hand at the end costs 100.
+- **Threes never join a set or a run**: no play holds a red 3 or a black 3. A
+  black 3 is only ever discarded, and it blocks the pile while it sits on top.
 - **Discard pile**: anyone may take it on their turn as long as no black 3 is on
   top and the top card can be used with cards in hand (one card of its rank is
   enough) or on their team's table.
 - **The discard ends your turn** whenever you are done playing: playing is always
   optional. The one exception is your last card, which you can only discard when
   your team has a canasta (that is how you go out).
-- **Getting on the board**: the cards a team plays before opening must total 60
-  points (90 from 1000, 120 from 1500). A single play may be the whole opening.
+- **Getting on the board**: the cards a team plays in one turn must total the
+  opening minimum for its score — **60 points under 1000, 90 from 1000, 120
+  from 1500** — and those cards are all played together in that turn. A single
+  play may be the whole opening. Red 3s never count towards it.
 - **Canastas**: the team's first canasta scores 200, each further canasta 100,
   and a canasta with no wilds adds 100 (so a clean first canasta is 300).
 - **Going out** (playing your last card) adds 100 and needs at least one canasta
@@ -165,7 +170,7 @@ defaults, not a single official standard.
   hand costs 100.
 - **Drawing**: one card at the start of a turn, from the stock or (when
   allowed) the pile. The only extra draws are the replacement you get for
-  showing a red 3. Playing cards from your hand never draws.
+  playing a red 3. Playing cards from your hand never draws.
 - **Stealing wilds**: a 2 or joker sitting in a play that is not yet a canasta
   can be swapped out, on your turn, for the natural card it stands for — a card
   of that play's rank, or, in a run, the card of the gap it fills, in the run's

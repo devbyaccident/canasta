@@ -58,10 +58,10 @@
           <li><strong>Discard</strong> one card to end your turn. If you drew from the stock and have a play you can make, you must make it first.</li>
         </ol>
         <ul class="rules">
-          <li><strong>Getting on the board:</strong> your team's first plays need <span id="rule-open-short">60</span> points.</li>
+          <li><strong>Getting on the board:</strong> your team's first plays, all in one turn, must total <span id="rule-open-short">60</span> points until your team scores 1000, <span id="rule-open-mid">90</span> from 1000, and <span id="rule-open-high">120</span> from 1500. Red 3s never count towards it.</li>
           <li><strong>Canastas</strong> are <span id="rule-canasta-short">7</span> cards; the first is worth <span id="rule-closing-short">200</span>, and one with no wilds <span id="rule-clean-short">100</span> more.</li>
           <li><strong>Going out</strong> needs a canasta and scores +<span id="rule-out-short">100</span>. First team to <span id="rule-target-short">2000</span> wins.</li>
-          <li><strong>Red 3s</strong> are points — tap one on your turn, once your team is on the board, to score <span id="rule-red3-short">100</span> and draw a replacement. One still in hand at the end costs 100.</li>
+          <li><strong>Red 3s</strong> are played on their own: on your turn, once your team is on the board, tap one to play it — your team scores <span id="rule-red3-short">100</span> and you draw a replacement. Their points never count towards opening. Played red 3s sit on your team's row. One left in hand at the end costs 100.</li>
         </ul>
         <div class="sheet-actions">
           <button id="rules-close">Got it</button>
@@ -83,12 +83,20 @@
           <li><strong>Turn:</strong> draw from the stock (or take the pile), play cards if you can, then discard one card.</li>
           <li><strong>Playing is optional.</strong> When you are done, discard a card to end your turn. Your last card can only be discarded once your team has a canasta.</li>
           <li><strong>Pile:</strong> anyone may take it if no black 3 is on top and the top card fits your hand (one card of its rank is enough) or your table.</li>
-          <li><strong>First play</strong> on a team needs <span id="rule-open">60</span> points. A play is three or more cards, with more natural cards than wilds.</li>
+          <li><strong>First play</strong> on a team needs <span id="rule-open">60</span> points on the table, and everything the team plays that turn adds up against it. The number rises as the team's score does:
+
+          <ul class="meld-row thresholds" id="rule-thresholds">
+            <li><strong>Under 1000:</strong> <span id="rule-open-low">60</span></li>
+            <li><strong>1000–1499:</strong> <span id="rule-open-mid">90</span></li>
+            <li><strong>1500 and up:</strong> <span id="rule-open-high">120</span></li>
+          </ul>
+
+          A play is three or more cards, with more natural cards than wilds. Red 3s never count towards this.</li>
           <li><strong>Canastas:</strong> <span id="rule-canasta">7</span> cards. The first one is worth <span id="rule-closing">200</span>, any other <span id="rule-mixed">100</span>, and a canasta with no wilds adds <span id="rule-clean">100</span> more.</li>
           <li><strong>Going out</strong> (playing your last card) = +<span id="rule-out">100</span>, but only once your team has a canasta. The round also ends when the stock runs out.</li>
           <li><strong>Values:</strong> 4–10 are worth their number (an 8 is 8), J/Q/K = 10, aces and 2s = 20, red 3s = 100, jokers = 50, black 3s = 3.</li>
-          <li><strong>Red 3s</strong> score <span id="rule-red3">100</span> each. They are not turned up for you: on your turn, once your team is on the board, tap one to show it — the 100 goes to your team and you draw a replacement at once. One left in hand at the end costs 100. <span id="rule-red3-double">A team with all four scores double.</span></li>
-          <li><strong>Threes are never played.</strong> No set or run holds a red 3 or a black 3; a black 3 is only ever discarded.</li>
+          <li><strong>Red 3s</strong> are played on their own, once your team is on the board: tap one on your turn to play it, and you draw a replacement at once. The <span id="rule-red3">100</span> it scores goes to your team straight away and never counts towards the opening total. Played red 3s sit on your team's row for all to see; one left in hand at the end costs 100. <span id="rule-red3-double">A team with all four scores double.</span></li>
+          <li><strong>Threes never join a set or a run.</strong> A black 3 is only ever discarded (and blocks the pile while it sits on top).</li>
           <li><strong>End of the round:</strong> the cards on each team's table score, every card left in hand is subtracted. Game to <span id="rule-target">2000</span>.</li>
           <li><strong>Stuck?</strong> Holding only your last card before your team has a canasta? The turn passes automatically.</li>
         </ul>

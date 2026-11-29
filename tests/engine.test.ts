@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildDeck, cardValue, isRedThree, isWild } from "../src/shared/cards.ts";
+import { buildDeck, cardValue, isRedThree, isWild, rankPlural } from "../src/shared/cards.ts";
 import type { Card, Rank } from "../src/shared/types.ts";
 import { DEFAULT_RULES, MAX_LOG, applyAction, bestMove, createGame, gameFromView, canPickUpDiscard, hasLegalMeld, startNextRound, topCardLays, wildSwaps } from "../src/shared/rules/engine.ts";
 import { buildGameView, handSize, runLabel } from "../src/shared/view.ts";
@@ -110,6 +110,17 @@ test("wild limit keeps more naturals than wilds", () => {
 // ---------------------------------------------------------------------------
 // Dealing
 // ---------------------------------------------------------------------------
+
+test("rankPlural names a rank in prose, for the refusals players read", () => {
+  assert.equal(rankPlural("A"), "aces");
+  assert.equal(rankPlural("K"), "kings");
+  assert.equal(rankPlural("Q"), "queens");
+  assert.equal(rankPlural("J"), "jacks");
+  assert.equal(rankPlural("10"), "10s");
+  assert.equal(rankPlural("6"), "6s");
+  assert.equal(rankPlural("9"), "9s");
+  assert.equal(rankPlural("3"), "3s");
+});
 
 test("deal gives 11 cards each and leaves red threes in hand", () => {
   const game = newGame();
@@ -958,10 +969,10 @@ test("red 3s revealed score 100 each for their team", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Red 3s the player shows
+// Red 3s the player plays
 // ---------------------------------------------------------------------------
 
-test("showing a red 3 scores it and draws a replacement", () => {
+test("playing a red 3 scores it and draws a replacement", () => {
   const game = meldTurn([card("3♥"), card("9♠"), card("9♥"), card("9♦"), card("4♣")]);
   game.teams[0]!.onBoard = true;
   game.stock.push(card("K♣"));
@@ -984,7 +995,7 @@ test("a red 3 cannot be shown before the team is on the board", () => {
   assert.match(res.error!, /on the board/);
 });
 
-test("showing a red 3 is not a lay: a discard still ends the turn", () => {
+test("playing a red 3 is not a set or run: a discard still ends the turn", () => {
   const game = meldTurn([card("3♥"), card("9♠"), card("9♥"), card("9♦"), card("4♣")]);
   game.teams[0]!.onBoard = true;
   const shown = act(game, 0, { type: "play-red-three", cardId: card("3♥").id });
@@ -1002,7 +1013,7 @@ test("only a red 3 can be shown", () => {
   assert.equal(res.ok, false);
 });
 
-test("a red 3 on top of the pile is claimed by showing it", () => {
+test("a red 3 on top of the pile is claimed by playing it", () => {
   const game = newGame();
   startTurn(game, 0);
   give(game, 0, [card("9♠"), card("9♥"), card("9♦"), card("4♣")]);
@@ -1159,7 +1170,7 @@ test("drawing from the stock draws exactly one card, red three or not", () => {
   const handBefore = red.seats[0]!.hand.length;
   const drew = act(red, 0, { type: "draw-stock" });
   assert.equal(drew.ok, true, drew.error);
-  assert.equal(drew.state!.redThrees.length, before, "not scored until the player shows it");
+  assert.equal(drew.state!.redThrees.length, before, "not scored until the player plays it");
   assert.equal(drew.state!.seats[0]!.hand.length, handBefore + 1);
   assert.equal(drew.state!.seats[0]!.hand.some((c) => c.id === card("3♦", 1).id), true);
 });

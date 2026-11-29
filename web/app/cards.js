@@ -2,6 +2,75 @@
 
 const SUIT_GLYPH = { S: "♠", H: "♥", D: "♦", C: "♣" };
 
+/**
+ * Card faces are generated here, so their styles live in one place. The
+ * table's card rules are copied into each card's shadow root (see `cardView`),
+ * which keeps a small card's `.face` and `.pip` rules off every other face on
+ * the page. Rules inside `@media` blocks are left out on purpose: they resize
+ * the full table cards, and a shadow card is sized by its host instead.
+ */
+const CARD_CSS_ATTR = "data-card-css";
+function cardFaceCss() {
+  for (const sheet of document.styleSheets) {
+    let rules;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue; // a cross-origin sheet: nothing of ours
+    }
+    if (sheet[CARD_CSS_ATTR]) return sheet[CARD_CSS_ATTR];
+    const out = [];
+    for (const rule of rules) {
+      // Only the card rules (`.card …`, `.card-back`) and what recolours
+      // them: the suit-colour classes land on <html>, which a shadow root
+      // still sees through inheritance.
+      if (!(rule instanceof CSSStyleRule)) continue;
+      const sel = rule.selectorText;
+      if (/^\.(card|card-back)(?![\w-])/.test(sel) || /(^|,)\s*\.suit-colours-[\w-]+/.test(sel)) {
+        out.push(rule.cssText);
+      }
+    }
+    // Our own stylesheet: the first one that holds card rules.
+    if (!out.length) continue;
+    const css = new CSSStyleSheet();
+    css.replaceSync(out.join("\n"));
+    sheet[CARD_CSS_ATTR] = css;
+    return css;
+  }
+  return null;
+}
+
+/**
+ * A card face inside its own shadow root, so the table's `.card` rules do not
+ * bleed into every other face on the page. Pass `size: [w, h]` for a small
+ * card: the host and the face are pinned to it, rather than scaled, so the
+ * corner glyphs keep their size.
+ */
+export function cardView(card, opts = {}) {
+  const host = document.createElement("span");
+  host.className = "card-view";
+  host.setAttribute("role", "img");
+  host.setAttribute("aria-label", describe(card));
+  const root = host.attachShadow({ mode: "open" });
+  // `size` is the shadow helper's own: the card underneath takes none of it.
+  const { size, ...faceOpts } = opts;
+  const el = cardEl(card, { ...faceOpts, asDiv: true });
+  const css = cardFaceCss();
+  // A shadow root is where the page's `* { box-sizing: border-box }` does not
+  // reach, so the face restates it, and takes the host's size when given one.
+  el.style.boxSizing = "border-box";
+  if (size) {
+    const [w, h] = size;
+    el.style.width = `${w}px`;
+    el.style.height = `${h}px`;
+    host.style.width = `${w}px`;
+    host.style.height = `${h}px`;
+  }
+  if (css) root.adoptedStyleSheets = [css];
+  root.append(el);
+  return host;
+}
+
 /** Sort weight: rank groups in a sensible order, with wilds last. */
 const RANK_ORDER = ["A", "K", "Q", "J", "10", "9", "8", "7", "6", "5", "4", "3", "2", "JOKER"];
 const SUIT_ORDER = { S: 0, H: 1, C: 2, D: 3 };
@@ -145,6 +214,12 @@ export function cardBack(count) {
 export function rankText(rank) {
   return rank === "JOKER" ? "Joker" : rank;
 }
+
+/**
+ * "aces", "queens", "sevens": a rank in prose. The same words the engine
+ * uses in its refusals, so the table and the server say one thing.
+ */
+export { rankPlural } from "../shared/cards.js";
 
 /** Name of a seat, or "Empty" for a free slot. */
 export function seatName(view, seat) {

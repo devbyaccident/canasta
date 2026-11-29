@@ -137,5 +137,6 @@ export function describeRules(rules) {
   const reds = r.redThreeDoubled ? " · red 3s double ×4" : "";
   const decks = r.decks !== 2 ? ` · ${r.decks} decks` : "";
   const names = r.hideNames ? " · names hidden" : "";
-  return `Target ${r.targetScore} · hand ${r.handSize} · opens ${a}/${b}/${c}${decks}${reds}${names}`;
+  // The three numbers are banded by team score, so each says when it applies.
+  return `Target ${r.targetScore} · hand ${r.handSize} · opens ${a} (under 1000), ${b} (1000+), ${c} (1500+)${decks}${reds}${names}`;
 }

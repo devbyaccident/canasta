@@ -3,7 +3,7 @@
 //
 // Shapes and thresholds come from GameRules so a room's settings decide them.
 
-import { cardValue, isBlackThree, isJoker, isRedThree, isWild } from "../cards.ts";
+import { cardValue, isBlackThree, isJoker, isRedThree, isWild, rankPlural } from "../cards.ts";
 import type { Card, GameRules, Meld, Rank, Suit } from "../types.ts";
 import { DEFAULT_RULES } from "./rules.ts";
 
@@ -215,7 +215,7 @@ export function validateRunShape(
 ): string | null {
   const naturals = cards.filter((c) => !isWild(c));
   const wilds = cards.filter((c) => isWild(c));
-  if (cards.some(isUnmeldable)) return "Threes cannot be played.";
+  if (cards.some(isUnmeldable)) return "Threes never join a set or a run: a red 3 is played on its own, and a black 3 is only discarded.";
   if (naturals.length === 0) return "A run needs at least one natural card.";
   if (cards.length < 3) return "A run needs at least three cards.";
   if (cards.length > rules.maxMeldSize) {
@@ -314,12 +314,12 @@ export function validateMeldShape(
   const wilds = cards.filter((c) => isWild(c));
 
   for (const c of naturals) {
-    if (c.rank !== rank) return `A ${rank}s play can only contain ${rank}s.`;
-    if (c.rank === "3") return "Threes cannot be played.";
+    if (c.rank !== rank) return `A play of ${rankPlural(rank)} can only hold ${rankPlural(rank)} and wilds.`;
+    if (c.rank === "3") return "Threes never join a set or a run: a red 3 is played on its own, and a black 3 is only discarded.";
     if (c.rank === "JOKER") return "Jokers are wild and cannot be a play's rank.";
   }
 
-  if (rank === "3") return "Threes cannot be played.";
+  if (rank === "3") return "Threes never join a set or a run: a red 3 is played on its own, and a black 3 is only discarded.";
 
   // A lay is three or more cards; with wilds in it the naturals may be as few
   // as two, so long as they still outnumber the wilds below.
@@ -347,8 +347,9 @@ export function validateOpeningMeld(
 ): string | null {
   const total = teamMeldValue + cards.reduce((acc, c) => acc + cardValue(c), 0);
   const need = boardThreshold(rules, teamScore);
+  const band = teamScore >= 1500 ? "from 1500 points" : teamScore >= 1000 ? "from 1000 points" : "under 1000 points";
   if (total < need) {
-    return `Your team needs ${need} points on the table to get on the board (that would be ${total}). Try playing more cards at once.`;
+    return `Your team needs ${need} points on the table to get on the board, the minimum ${band} (that turn would reach ${total}). Try playing more cards at once.`;
   }
   return null;
 }
@@ -382,7 +383,7 @@ export function validateAddToMeld(
       }
     }
     for (const card of cards) {
-      if (card.rank === "3" && !isWild(card)) return "Threes cannot be played.";
+      if (card.rank === "3" && !isWild(card)) return "Threes never join a set or a run: a red 3 is played on its own, and a black 3 is only discarded.";
       if (isWild(card)) continue;
       if (card.suit !== suit) return "A run is all one suit.";
     }

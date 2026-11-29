@@ -18,6 +18,7 @@ import {
   rng,
   shuffle,
   sortHand,
+  rankPlural,
 } from "../cards.ts";
 import type {
   ActionResult,
@@ -337,7 +338,7 @@ export function topCardLays(game: GameState, seat: number, top: Card): ClientAct
   ];
   const out: ClientAction[] = [];
   const matched = (cards: Card[]): boolean => cards.length >= 3 && cards.some((c) => c.id === top.id);
-  // A red 3 on top is never laid: the player takes the pile by showing it
+  // A red 3 on top is never in a play: the player takes the pile by playing it
   // once the team is on the board, which is the only way to play it.
   if (isRedThree(top)) {
     if (!team.onBoard) return [];
@@ -404,7 +405,7 @@ export function topCardLays(game: GameState, seat: number, top: Card): ClientAct
       if (!seatCards.some((c) => c.id === top.id)) seatCards.push(top);
       return applyAction(copy, seat, action).ok;
     });
-  // Once the top is played, a red 3 among the cards that come over is shown
+  // Once the top is played, a red 3 among the cards that come over is played
   // for its 100 there and then: it is never held in hand for later.
   const row = game.discard.length > 0 ? game.discard : [top];
   const under = row.slice(0, -1).filter(isRedThree);
@@ -585,14 +586,15 @@ function drawStock(game: GameState, seat: number): string | null {
 }
 
 /**
- * Show a red 3 from the hand: 100 for the team, then a replacement from the
- * stock straight away. Not a lay, so the player can still meld and discard
- * afterwards. Only once the team is on the board, when it is the player's turn.
+ * Play a red 3 from the hand: 100 for the team, then a replacement from the
+ * stock straight away. It is a play of its own, not a set or a run, so the
+ * player can still play cards and discard afterwards. Only once the team is on
+ * the board, when it is the player's turn: the 100 never opens a team.
  */
 function playRedThree(game: GameState, seat: number, cardId: string): string | null {
   const player = game.seats[seat]!;
   // The red 3 is either in hand or the top of a pile this seat claimed. A
-  // claim is settled by showing that card: the pile's cards come along with it.
+  // claim is settled by playing that card: the pile's cards come along with it.
   let card = player.hand.find((c) => c.id === cardId);
   const pileTop = game.pileTakenBy === seat ? game.discard[game.discard.length - 1] : undefined;
   const fromPile = !card && pileTop?.id === cardId;
@@ -602,20 +604,20 @@ function playRedThree(game: GameState, seat: number, cardId: string): string | n
   // The stage already says it is this seat's turn: either still to draw (the
   // 3 is the claimed pile's top, or a card played from a hand) or after a draw.
   if (game.stage !== "mustDraw" && game.stage !== "mustMeldOrDiscard") {
-    return "You cannot show a red three now.";
+    return "You cannot play a red three now.";
   }
   if (!teamOf(game, seat).onBoard) {
-    return "Your team has to be on the board before a red three can be shown.";
+    return "Your team has to be on the board before a red three can be played.";
   }
   if (fromPile) {
     const rest = takeClaimedPile(game, seat);
     player.hand = player.hand.filter((c) => c.id !== card!.id);
     game.lastAction = rest.length > 0
-      ? `Seat ${seat + 1} showed ${cardLabel(card)} and took the rest of the pile (${rest.length} card${rest.length === 1 ? "" : "s"}).`
-      : `Seat ${seat + 1} showed ${cardLabel(card)} from the pile.`;
+      ? `Seat ${seat + 1} played ${cardLabel(card)} and took the rest of the pile (${rest.length} card${rest.length === 1 ? "" : "s"}).`
+      : `Seat ${seat + 1} played ${cardLabel(card)} from the pile.`;
   } else {
     player.hand = player.hand.filter((c) => c.id !== card!.id);
-    game.lastAction = `Seat ${seat + 1} showed ${cardLabel(card)}.`;
+    game.lastAction = `Seat ${seat + 1} played ${cardLabel(card)} (100).`;
   }
   // The list is what the round scores, keyed to the team through seatTeams.
   game.redThrees.push({ seat, card });
@@ -684,10 +686,10 @@ function placeMeld(
   if (cardIds.length === 0) return "Select at least one card.";
   // A run's rank is its lowest card, which may be a 3; the shape rules then
   // decide whether threes are allowed at all.
-  if (form.shape !== "run" && meldId === null && (rank === "3" || rank === "JOKER")) {
-    return "Threes and jokers cannot be played.";
+  if (rank === "JOKER") return "Jokers are wild: they join a play, but never set its rank.";
+  if (form.shape !== "run" && meldId === null && rank === "3") {
+    return "Threes never join a set or a run: a red 3 is played on its own, and a black 3 is only discarded.";
   }
-  if (rank === "JOKER") return "Threes and jokers cannot be played.";
   const player = game.seats[seat]!;
   const team = teamOf(game, seat);
 
@@ -745,9 +747,9 @@ function placeMeld(
     : form.shape === "run" ? "run" : "set";
   if (meldId === null) {
     if (shape === "set") {
-      if (cards.some((c) => !isWild(c) && c.rank !== rank)) return `A ${rank} meld can only contain ${rank}s.`;
+      if (cards.some((c) => !isWild(c) && c.rank !== rank)) return `A set of ${rankPlural(rank)} can only hold ${rankPlural(rank)} and wilds.`;
       const already = team.melds.some((m) => !isRunShape(m.shape) && m.rank === rank);
-      if (already) return `Your team already has a ${rank} meld; add to it instead.`;
+      if (already) return `Your team already has a play of ${rankPlural(rank)}; add to it instead.`;
     } else {
       const naturals = cards.filter((c) => !isWild(c));
       if (form.startSuit && naturals.some((c) => c.suit !== form.startSuit)) {
@@ -834,8 +836,10 @@ function placeMeld(
   }
   if (!team.onBoard && !form.deferOpening && team.meldValue < boardThreshold(game.rules, team.score)) {
     const total = team.meldValue;
+    const need = boardThreshold(game.rules, team.score);
+    const band = team.score >= 1500 ? "from 1500 points" : team.score >= 1000 ? "from 1000 points" : "under 1000 points";
     rollback();
-    return `Your team needs ${boardThreshold(game.rules, team.score)} points on the table to get on the board (that would be ${total}). Play more cards this turn, or put several sets or runs out at once.`;
+    return `Your team needs ${need} points on the table to get on the board, the minimum ${band} (that turn would reach ${total}). Play more cards this turn, or put several sets or runs out at once.`;
   }
 
   if (team.meldValue >= boardThreshold(game.rules, team.score)) team.onBoard = true;
@@ -1235,7 +1239,7 @@ export function bestMove(
         cards: existing ? [top] : same, score: same.reduce((a, c) => a + cardValue(c), 0),
       };
       search(claimed.state, 0, [], first ? [first] : []);
-      // A red 3 on top is shown for its 100, which is the only way to take it.
+      // A red 3 on top is played for its 100, which is the only way to take it.
       if (best.length > 0) claimMode = isRedThree(claimTop!) ? "play-red-three" : "draw-discard";
     }
   }
