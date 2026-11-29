@@ -88,7 +88,7 @@ export function mountRuleFields(root, initial) {
   bonuses.append(redDouble);
   inputs.set("redThreeDoubled", switchInput);
 
-  const shapes = group("Table and lay sizes");
+  const shapes = group("Table and play sizes");
   for (const knob of RULE_KNOBS.filter((k) => SHAPE.test(k.key))) {
     field(shapes, knob.label, knob.key, initial[knob.key], knob.min, knob.max);
   }

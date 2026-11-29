@@ -122,14 +122,14 @@ defaults, not a single official standard.
   card of the stock starts the discard pile.
 - **Values**: 4–10 are worth their number (an 8 is 8), J/Q/K = 10, aces and
   2s = 20, red 3s = 100, jokers = 50, black 3s = 3.
-- **A lay** is a set or a run. You may lay either at any time.
+- **A play** is a set or a run. You may play either at any time.
 - **Sets** are three or more cards of one rank. **Wilds** are 2s and jokers; they
-  stand in for any card. A lay is **three or more cards**, and the only wild rule
+  stand in for any card. A play is **three or more cards**, and the only wild rule
   is that it holds **more natural cards than wilds** — so two aces and a 2 is a
-  legal lay (there is no separate count of naturals).
+  legal play (there is no separate count of naturals).
 - **Runs**: three or more cards of one suit in order, from 3 up to the king. A
   wild may sit anywhere — a gap in the middle or either end — so K-Joker-J is a
-  legal run of J–K. When a run is laid its wilds are told which card they stand
+  legal run of J–K. When a run is played its wilds are told which card they stand
   for, so Q-J-Joker can read as 10-J-Q or J-Q-K. A run grows at either end, or
   into a hole a wild left inside it (add the Q to K-Joker-J). The **ace** may
   sit on top of the king (10-J-Q-K-A), and only there — it never joins lower down,
@@ -137,8 +137,8 @@ defaults, not a single official standard.
   either way. A wild may not stand in for the ace or the 2. A run of canasta
   size is a canasta like any other, and a wild in a run is taken by the card it
   stands for, in that suit.
-- **Lays in a turn**: lay as many as you like; the table shows a running total
-  against the opening minimum, so several small lays can open together.
+- **Plays in a turn**: play as many as you like; the table shows a running total
+  against the opening minimum, so several small plays can open together.
 - **The discard pile** starts on a natural card: a 2 or joker dealt to it is
   shuffled back into the stock.
 - **Red 3s** are not swept away on the deal: they stay in your hand until it is
@@ -146,16 +146,16 @@ defaults, not a single official standard.
   team and a replacement drawn from the stock straight away. A red 3 can be
   taken with the pile (by showing it, once your team is on the board) and then
   played the same way. One still in hand at the end costs 100.
-- **Threes are never laid**: no set or run holds a red 3 or a black 3. A black
+- **Threes are never played**: no set or run holds a red 3 or a black 3. A black
   3 is only ever discarded, and it blocks the pile while it sits on top.
 - **Discard pile**: anyone may take it on their turn as long as no black 3 is on
   top and the top card can be used with cards in hand (one card of its rank is
   enough) or on their team's table.
-- **The discard ends your turn** whenever you are done laying: laying is always
+- **The discard ends your turn** whenever you are done playing: playing is always
   optional. The one exception is your last card, which you can only discard when
   your team has a canasta (that is how you go out).
-- **Getting on the board**: the lays a team makes before opening must total 60
-  points (90 from 1000, 120 from 1500). A single lay may be the whole opening.
+- **Getting on the board**: the cards a team plays before opening must total 60
+  points (90 from 1000, 120 from 1500). A single play may be the whole opening.
 - **Canastas**: the team's first canasta scores 200, each further canasta 100,
   and a canasta with no wilds adds 100 (so a clean first canasta is 300).
 - **Going out** (playing your last card) adds 100 and needs at least one canasta
@@ -166,9 +166,9 @@ defaults, not a single official standard.
 - **Drawing**: one card at the start of a turn, from the stock or (when
   allowed) the pile. The only extra draws are the replacement you get for
   showing a red 3. Playing cards from your hand never draws.
-- **Stealing wilds**: a 2 or joker sitting in a lay that is not yet a canasta
+- **Stealing wilds**: a 2 or joker sitting in a play that is not yet a canasta
   can be swapped out, on your turn, for the natural card it stands for — a card
-  of that lay's rank, or, in a run, the card of the gap it fills, in the run's
+  of that play's rank, or, in a run, the card of the gap it fills, in the run's
   suit. Anyone may do it, on their own team's table or the opponents'. The wild
   comes into your hand.
 - The game ends when a team reaches **2000** points.
@@ -188,8 +188,8 @@ The numbers above are the defaults. The host can change them per room:
 | Double red threes for a team with all four | off | switch |
 | Hide names at the table | off | switch |
 | Going out | 100 | 0–500 |
-| Naturals per lay | 3 | 2–5 |
-| Lay size cap | 12 | 7–15 |
+| Naturals per play | 3 | 2–5 |
+| Play size cap | 12 | 7–15 |
 | Canasta size | 7 | 5–9 |
 
 Card values and the black-3 pile block are fixed. Your choices are remembered
@@ -209,13 +209,13 @@ table and in the log, while you still see your own name.
 
 **Best move** is a hint, not a rule. Turn it on under *My preferences* on the
 start page and a **Best move** button appears on your turn; it suggests the
-whole turn (lays *and* the final discard) and always asks before playing.
+whole turn (the plays *and* the final discard) and always asks before playing.
 
 ### Testing with bots
 
 Every empty seat in the lobby has an **Add bot** button (host only), and the
 moment a real player joins that seat the button is replaced by their name. Bots
-play simply: draw, lay cards when they can, discard. Tapping a bot row makes it your
+play simply: draw, play cards when they can, discard. Tapping a bot row makes it your
 partner straight away, since a bot never picks anyone back.
 
 Next to **Add bot** the host also has **Pair players**: tap the button, then tap
@@ -257,7 +257,7 @@ back to the foreground, and resumes the seat on every reconnect.
 The table is built for a phone first: 44px touch targets, safe-area padding for
 notched screens, and layouts checked down to 320px. Cards can be reorganised by
 dragging (the order is remembered per room, and **Sort** restores the default),
-and a card can be dragged straight onto a lay, onto a wild to swap it, or onto
+and a card can be dragged straight onto a play, onto a wild to swap it, or onto
 the discard pile. Dragging uses pointer events, so it behaves the same on Chrome,
 Firefox, desktop and touch.
 
