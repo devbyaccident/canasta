@@ -33,16 +33,18 @@ export function color(card: Card): Color {
   return "black";
 }
 
-/** Point value. Every card is worth its face value; aces 20, wilds 20/50, red 3s 100. */
+/**
+ * Point value. A house variation on classic Canasta: 4–10 are worth their
+ * number (so an 8 is 8), face cards 10, aces and 2s 20, red 3s 100, black 3s 3.
+ */
 export function cardValue(card: Card): number {
   if (card.rank === "JOKER") return 50;
   if (card.rank === "2") return 20;
   if (card.rank === "A") return 20;
-  if (card.rank === "3") return isRedThree(card) ? 100 : 5;
-  if (card.rank === "K" || card.rank === "Q" || card.rank === "J") return 5;
-  if (card.rank === "10" || card.rank === "9" || card.rank === "8") return 10;
-  // 7,6,5,4
-  return 5;
+  if (card.rank === "3") return isRedThree(card) ? 100 : 3;
+  if (card.rank === "K" || card.rank === "Q" || card.rank === "J") return 10;
+  // 10 down to 4
+  return Number(card.rank);
 }
 
 /** Base value of a meld excluding wilds (used for minimums). */

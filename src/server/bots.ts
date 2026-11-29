@@ -37,6 +37,29 @@ export function botAction(game: GameState, seat: number): ClientAction | null {
   }
 
   if (game.stage === "mustMeldOrDiscard") {
+    // A red 3 in hand is 100 for the team once it is on the board; showing it
+    // is the bot's first move, and the engine draws the replacement.
+    const red = player.hand.find(isRedThree);
+    if (red && game.teams[game.seatTeams[seat] ?? 0]?.onBoard) {
+      return { type: "play-red-three", cardId: red.id };
+    }
+    // A claimed pile only arrives when the top card is laid with it. The bot
+    // only claims piles it can pay for, so prefer that lay; if none is found
+    // the turn ends in a discard and the pile simply goes back.
+    if (game.pileTakenBy === seat) {
+      const pay = bestMove(game, seat);
+      if (pay?.kind === "meld") {
+        return {
+          type: "meld",
+          meldId: pay.meldId,
+          rank: pay.rank,
+          cardIds: pay.cardIds,
+          ...(pay.meldId === null && pay.plan?.[0]?.shape === "run"
+            ? { shape: "run" as const, startSuit: pay.plan[0].startSuit }
+            : {}),
+        };
+      }
+    }
     // A wild swap is a legal meld: it pays a wild back into hand. Take one
     // before discarding, or the meld-before-discard rule would stall.
     if (game.drewFromStock && !game.meldedThisTurn) {
@@ -63,8 +86,10 @@ export function botAction(game: GameState, seat: number): ClientAction | null {
     // discard is legal the caller stops and a human keeps the turn.
     if (move?.kind === "discard") return { type: "discard", cardId: move.cardId };
     // The engine waives meld-before-discard only when nothing can be melded,
-    // so a discard after a stock draw is refused while that is false.
-    if (game.drewFromStock && !game.meldedThisTurn && hasLegalMeld(game, seat)) return null;
+    // so a discard after a stock draw is refused while that is false. A
+    // claimed pile with no paying lay is the one exception: the discard sends
+    // it back, which is the intended way out.
+    if (game.pileTakenBy !== seat && game.drewFromStock && !game.meldedThisTurn && hasLegalMeld(game, seat)) return null;
     const cardId = discardPick(game, seat);
     if (!cardId) return null;
     // A single card that cannot go out: pass instead of trying a discard the

@@ -188,53 +188,22 @@ function dealRound(game: GameState, seed: number, deck?: Card[]): void {
     }
   }
 
-  // Red 3s dealt into hands are placed face-up and replaced from the stock
-  // (cascading if the replacement is also a red 3).
-  // A red 3 counts for the *team* that turned it up (both partners share the
-  // four-card bonus), so the seat recorded is resolved through seatTeams.
-  let dealtReds = 0;
+  // Red 3s dealt into hands stay there, like any other card: the player
+  // reveals and scores them on their own turn once the team is on the board.
   for (const p of players) {
-    const remaining: Card[] = [];
-    for (const c of p.hand) {
-      if (isRedThree(c)) {
-        game.redThrees.push({ seat: p.seat, card: c });
-        dealtReds++;
-        while (true) {
-          const repl = cards.pop();
-          if (!repl) break;
-          if (isRedThree(repl)) {
-            game.redThrees.push({ seat: p.seat, card: repl });
-            dealtReds++;
-            continue;
-          }
-          remaining.push(repl);
-          break;
-        }
-      } else {
-        remaining.push(c);
-      }
-    }
-    p.hand = sortHand(remaining);
+    p.hand = sortHand(p.hand);
   }
 
-  // First card of the discard pile. A red 3 (and anything it uncovers) is
-  // revealed: red 3s always score, so they never sit on the pile. A wild is
-  // put back and the stock reshuffled: a 2 or joker on the pile could never be
-  // taken, and it would block the first draw. It counts for the team that owns
-  // the top of the stock in rotation.
+  // First card of the discard pile. It sits there like any card: a red 3 on
+  // top can be claimed and played, so it is not revealed. A wild is put back
+  // and the stock reshuffled: a 2 or joker on the pile could never be taken,
+  // and it would block the first draw.
   let reshuffles = 0;
   while (true) {
     const first = cards.pop();
     if (!first) break;
-    if (isRedThree(first)) {
-      const next = players[dealtReds % players.length]!.seat;
-      const owner = game.seatTeams[next] === 0 ? 0 : next;
-      game.redThrees.push({ seat: owner, card: first });
-      dealtReds++;
-      continue;
-    }
-    // A deck of nothing but wilds and red 3s cannot happen in a real deck;
-    // the guard keeps a bad dev deal from looping.
+    // A deck of nothing but wilds cannot happen in a real deck; the guard
+    // keeps a bad dev deal from looping.
     if (isWild(first) && reshuffles++ < 200) {
       cards = shuffle([first, ...cards]);
       continue;
@@ -250,7 +219,7 @@ function dealRound(game: GameState, seed: number, deck?: Card[]): void {
   game.drewFromStock = false;
   game.meldedThisTurn = false;
   game.firstTurn = true;
-  game.lastAction = `Round ${game.round} dealt. ${dealtReds} red three${dealtReds === 1 ? "" : "s"} revealed.`;
+  game.lastAction = `Round ${game.round} dealt.`;
   appendLog(game, game.lastAction);
 }
 
@@ -292,7 +261,10 @@ function endTurn(game: GameState, lastAction: string): void {
   game.lastAction = lastAction;
   appendLog(game, lastAction);
   // "Taken by X" is only worth showing while X still holds the turn.
-  if (game.pileTakenBy !== null && game.currentSeat !== game.pileTakenBy) game.pileTakenBy = null;
+  if (game.pileTakenBy !== null && game.currentSeat !== game.pileTakenBy) {
+    game.pileTakenBy = null;
+    delete game.pileClaimed;
+  }
 }
 
 export function pileBlockedByBlackThree(game: GameState): boolean {
@@ -320,6 +292,7 @@ export function canPickUpDiscard(game: GameState, seat: number): boolean {
   // would accept it, so the opening total and every shape rule are included.
   const probe = clone(game);
   probe.pileTakenBy = seat;
+  probe.pileClaimed = probe.discard.slice();
   probe.stage = "mustMeldOrDiscard";
   return topCardLays(probe, seat, top).length > 0;
 }
@@ -347,6 +320,12 @@ function topCardLays(game: GameState, seat: number, top: Card): ClientAction[] {
   ];
   const out: ClientAction[] = [];
   const matched = (cards: Card[]): boolean => cards.length >= 3 && cards.some((c) => c.id === top.id);
+  // A red 3 on top is never laid: the player takes the pile by showing it
+  // once the team is on the board, which is the only way to play it.
+  if (isRedThree(top)) {
+    if (!team.onBoard) return [];
+    return [{ type: "draw-discard" }];
+  }
   if (!isWild(top) && top.rank !== "3") {
     const naturals = hand.filter((c) => !isWild(c) && c.rank === top.rank);
     const existing = team.melds.find((m) => !isRunShape(m.shape) && m.rank === top.rank && !m.locked);
@@ -402,6 +381,7 @@ function topCardLays(game: GameState, seat: number, top: Card): ClientAction[] {
     // for it; the stage a claim leaves behind is the same either way.
     copy.stage = "mustMeldOrDiscard";
     copy.pileTakenBy = null;
+    delete copy.pileClaimed;
     const seatCards = copy.seats[seat]!.hand;
     if (!seatCards.some((c) => c.id === top.id)) seatCards.push(top);
     return applyAction(copy, seat, action).ok;
@@ -415,6 +395,9 @@ export function topCardLayError(game: GameState, seat: number): string | null {
   const lays = topCardLays(game, seat, top);
   if (lays.length > 0) return null;
   const team = teamOf(game, seat);
+  if (isRedThree(top)) {
+    return `Taking the pile needs your team on the board, since ${cardLabel(top)} is only played once it is. You cannot take it, so draw from the stock.`;
+  }
   if (!team.onBoard) {
     return `Taking the pile needs a lay with ${cardLabel(top)} that puts a total of ${boardThreshold(game.rules, team.score)} points on your table. You cannot make one, so draw from the stock.`;
   }
@@ -497,12 +480,19 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
       const before = team.melds.slice();
       const beforeValue = team.meldValue;
       const beforeOnBoard = team.onBoard;
+      const beforeClaim = game.pileTakenBy;
+      const beforeRow = game.pileClaimed ? game.pileClaimed.slice() : null;
+      const fail = (msg: string): string => {
+        team.melds = before;
+        team.meldValue = beforeValue;
+        team.onBoard = beforeOnBoard;
+        game.pileTakenBy = beforeClaim;
+        game.pileClaimed = beforeRow;
+        return msg;
+      };
       for (const [i, lay] of lays.entries()) {
         if (!Array.isArray(lay.cardIds)) {
-          team.melds = before;
-          team.meldValue = beforeValue;
-          team.onBoard = beforeOnBoard;
-          return "That lay has no cards.";
+          return fail("That lay has no cards.");
         }
         const err = placeMeld(game, seat, lay.meldId, lay.rank, lay.cardIds, {
           shape: lay.shape,
@@ -510,12 +500,9 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
           wildSlots: lay.wildSlots,
           deferOpening: i < lays.length - 1,
         });
-        if (err) {
-          team.melds = before;
-          team.meldValue = beforeValue;
-          team.onBoard = beforeOnBoard;
-          return err;
-        }
+        // A refusal puts the cards back on the table's list and, if a claimed
+        // pile was settled and then rolled back, restores its claim as well.
+        if (err) return fail(err);
         // A lay can end the round (going out); stop there.
         if (game.phase !== "playing") break;
       }
@@ -523,6 +510,8 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
     }
     case "discard":
       return doDiscard(game, seat, action.cardId);
+    case "play-red-three":
+      return playRedThree(game, seat, action.cardId);
     case "go-out":
       return goOut(game, seat);
     case "pass":
@@ -537,31 +526,66 @@ function drawStock(game: GameState, seat: number): string | null {
   if (game.stock.length === 0) return "The stock is empty.";
   const player = game.seats[seat]!;
 
-  let reds = 0;
-  while (true) {
-    const c = game.stock.pop();
-    if (!c) break;
-    if (isRedThree(c)) {
-      game.redThrees.push({ seat, card: c });
-      reds++;
-      if (reds >= MAX_CONSECUTIVE_RED_THREES) break;
-      continue;
-    }
-    player.hand.push(c);
-    break;
-  }
+  // A drawn red 3 stays in hand: the player scores it themselves with
+  // "play red 3" once the team is on the board.
+  const drawn = game.stock.pop();
+  if (drawn) player.hand.push(drawn);
   player.hand = sortHand(player.hand);
   game.stage = "mustMeldOrDiscard";
   game.drewFromStock = true;
-  game.lastAction =
-    reds > 0
-      ? `Seat ${seat + 1} drew a red three${reds > 1 ? ` (${reds}x)` : ""} and drew again.`
-      : `Seat ${seat + 1} drew from the stock.`;
+  game.lastAction = `Seat ${seat + 1} drew from the stock.`;
   appendLog(game, game.lastAction);
 
   if (game.stock.length === 0) {
     endRoundWithoutGoingOut(game);
   }
+  return null;
+}
+
+/**
+ * Show a red 3 from the hand: 100 for the team, then a replacement from the
+ * stock straight away. Not a lay, so the player can still meld and discard
+ * afterwards. Only once the team is on the board, when it is the player's turn.
+ */
+function playRedThree(game: GameState, seat: number, cardId: string): string | null {
+  const player = game.seats[seat]!;
+  // The red 3 is either in hand or the top of a pile this seat claimed. A
+  // claim is settled by showing that card: the pile's cards come along with it.
+  let card = player.hand.find((c) => c.id === cardId);
+  const pileTop = game.pileTakenBy === seat ? game.discard[game.discard.length - 1] : undefined;
+  const fromPile = !card && pileTop?.id === cardId;
+  if (!card && fromPile) card = pileTop;
+  if (!card) return "That card is not in your hand.";
+  if (!isRedThree(card)) return "Only red threes are scored like that.";
+  // The stage already says it is this seat's turn: either still to draw (the
+  // 3 is the claimed pile's top, or a card played from a hand) or after a draw.
+  if (game.stage !== "mustDraw" && game.stage !== "mustMeldOrDiscard") {
+    return "You cannot show a red three now.";
+  }
+  if (!teamOf(game, seat).onBoard) {
+    return "Your team has to be on the board before a red three can be shown.";
+  }
+  if (fromPile) {
+    const rest = takeClaimedPile(game, seat);
+    player.hand = player.hand.filter((c) => c.id !== card!.id);
+    game.lastAction = rest.length > 0
+      ? `Seat ${seat + 1} showed ${cardLabel(card)} and took the rest of the pile (${rest.length} card${rest.length === 1 ? "" : "s"}).`
+      : `Seat ${seat + 1} showed ${cardLabel(card)} from the pile.`;
+  } else {
+    player.hand = player.hand.filter((c) => c.id !== card!.id);
+    game.lastAction = `Seat ${seat + 1} showed ${cardLabel(card)}.`;
+  }
+  // The list is what the round scores, keyed to the team through seatTeams.
+  game.redThrees.push({ seat, card });
+  // The replacement is immediate. A red 3 among them is the player's to play
+  // too, so it stays in the hand rather than scoring itself.
+  const drawn = game.stock.pop();
+  if (drawn) {
+    player.hand = sortHand([...player.hand, drawn]);
+    game.lastAction += " Drew a replacement.";
+  }
+  appendLog(game, game.lastAction);
+  if (game.stock.length === 0) endRoundWithoutGoingOut(game);
   return null;
 }
 
@@ -578,6 +602,7 @@ function drawDiscard(game: GameState, seat: number): string | null {
   // laid with it. Only then do the cards under it come into the hand.
   const size = game.discard.length;
   game.pileTakenBy = seat;
+  game.pileClaimed = game.discard.slice();
   game.stage = "mustMeldOrDiscard";
   game.drewFromStock = false;
   game.lastAction = `Seat ${seat + 1} claimed the discard pile — lay ${cardLabel(top)} to take ${size === 1 ? "it" : "the rest of it"}.`;
@@ -590,14 +615,18 @@ function drawDiscard(game: GameState, seat: number): string | null {
  * laid. Returns them, and empties both the pile and the claim.
  */
 function takeClaimedPile(game: GameState, seat: number): Card[] {
-  // Every card but the last.
+  // Every card but the top of the row the seat claimed. Laying the top takes
+  // it off the table's list before this runs, so the row comes from the claim
+  // rather than from `discard` as it now stands.
+  const row = game.pileClaimed ?? game.discard;
   const rest: Card[] = [];
-  for (let i = 0; i < game.discard.length - 1; i++) rest.push(game.discard[i]!);
+  for (let i = 0; i < row.length - 1; i++) rest.push(row[i]!);
   const player = game.seats[seat]!;
   if (rest.length > 0) player.hand = [...player.hand, ...rest];
   game.discard = [];
   game.discardSeats = [];
   game.pileTakenBy = null;
+  delete game.pileClaimed;
   return rest;
 }
 
@@ -626,6 +655,7 @@ function placeMeld(
   const pileTop = game.pileTakenBy === seat ? game.discard[game.discard.length - 1] : undefined;
   const pileBackup: Card[] = game.discard.slice();
   const pileSeats: number[] = game.discardSeats.slice();
+  const claimBackup = game.pileClaimed ? game.pileClaimed.slice() : null;
   let claimTop: Card | undefined;
   if (pileTop && cardIds.includes(pileTop.id)) {
     const kept: Card[] = [];
@@ -647,6 +677,7 @@ function placeMeld(
     game.discard = pileBackup;
     game.discardSeats = pileSeats;
     game.pileTakenBy = seat;
+    game.pileClaimed = claimBackup;
   };
 
   const seen = new Set<string>();
@@ -658,7 +689,7 @@ function placeMeld(
   for (const id of cardIds) {
     if (seen.has(id)) return refuse("Duplicate card selected.");
     seen.add(id);
-    const c = player.hand.find((h) => h.id === id);
+    const c = player.hand.find((h) => h?.id === id);
     if (!c) return refuse("That card is not in your hand.");
     cards.push(c);
   }
@@ -754,6 +785,11 @@ function placeMeld(
   // melds can be laid in the same turn to reach it.
   // Held back while more lays follow in the same action, so a team can open
   // with several lays at once; the action's last lay checks the total.
+  // A claimed pile is settled by this lay: taking the pile puts the team on
+  // the board, so the pile is what pays the opening (see drawDiscard).
+  if (pileTop && game.pileTakenBy === seat) {
+    team.onBoard = true;
+  }
   if (!team.onBoard && !form.deferOpening && team.meldValue < boardThreshold(game.rules, team.score)) {
     const total = team.meldValue;
     rollback();
@@ -1245,6 +1281,7 @@ function doDiscard(game: GameState, seat: number, cardId: string): string | null
   game.discard = game.discard.slice(-40);
   game.discardSeats = game.discardSeats.slice(-40);
   game.pileTakenBy = null;
+  delete game.pileClaimed;
 
   if (player.hand.length === 0) {
     return goOut(game, seat);
@@ -1274,6 +1311,7 @@ function passTurn(game: GameState, seat: number): string | null {
   }
   const claimed = game.pileTakenBy === seat;
   game.pileTakenBy = null;
+  delete game.pileClaimed;
   endTurn(
     game,
     claimed

@@ -159,6 +159,11 @@ export interface GameState {
   discardSeats: number[];
   /** Seat that took the pile most recently, until the next card is discarded. */
   pileTakenBy: number | null;
+  /**
+   * The row of the pile as it stood when a seat claimed it, so the cards under
+   * the top can be handed over even after the top has left the table's list.
+   */
+  pileClaimed?: Card[] | null;
   /** Red 3s flipped this round, with the seat that flipped them. */
   redThrees: Array<{ seat: number; card: Card }>;
   currentSeat: number;
@@ -216,6 +221,12 @@ export type ClientAction =
     lays?: Array<{ meldId: string | null; rank: Rank; cardIds: string[]; shape?: MeldShape; startSuit?: Suit; wildSlots?: Record<string, Rank> }>;
   }
   | { type: "discard"; cardId: string }
+  /**
+   * Show a red 3 from the hand and score it: 100 for the team, which must be
+   * on the board. Not a lay, and legal on the player's turn; a replacement
+   * card comes from the stock straight away.
+   */
+  | { type: "play-red-three"; cardId: string }
   | { type: "go-out" }
   /**
    * End the turn with no discard. Only legal while holding a single card the

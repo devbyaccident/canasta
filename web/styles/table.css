@@ -656,6 +656,12 @@
   -webkit-touch-callout: none;
 }
 
+/* A red 3 that can be shown for 100: the card reads as a button of its own. */
+.hand .card.hand-card.red-three-showable {
+  box-shadow: 0 0 0 2px var(--accent, #e0b040), 0 0 10px rgba(224, 176, 64, 0.45);
+  cursor: pointer;
+}
+
 /* A lifted card is being dragged: the page must not scroll under the finger. */
 .hand .card.hand-card.ask {
   touch-action: none;

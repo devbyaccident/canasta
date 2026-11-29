@@ -1,27 +1,27 @@
-# Pile claim — open issue
+# Pile claim — resolved
 
-The claim engine (uncommitted-with-this-note at the time of writing) is in
-place: claiming the pile is a dry run of the real engine, the pile stays on the
-table until its top card is laid, and a lay that contains the top card sweeps
-the cards under it into the hand.
+The claim engine: claiming the pile is a dry run of the real engine, the pile
+stays on the table until its top card is laid (or, for a red 3 on top, shown),
+and a lay that contains the top card sweeps the cards under it into the hand.
 
-## The remaining failure
+## The old failure, explained
 
 `tests/engine.test.ts` → "laying the top card brings the rest of the pile into
-the hand" fails with `4 of C did not come into the hand`.
+the hand" failed with `4 of C did not come into the hand`. It looked like a
+harness or loop-bound problem, but it was two engine bugs:
 
-What is known:
+1. **The sweep read the pile after the top had left it.** Laying the top card
+   removes it from `game.discard` before `takeClaimedPile` runs, so the loop
+   over "every card but the last" skipped the card that was then last — a
+   three-card row under the top handed over only two. The claim now records the
+   row it was made from (`GameState.pileClaimed`), and the sweep works from
+   that, so the cards under the top come across whatever the table's list
+   looks like at that moment.
+2. **A claimed pile could not pay for a lay.** When the team was not yet on the
+   board, `placeMeld` applied the opening total to the claim lay, so the pile's
+   own top card did not count as the opening it is. A claim lay now opens the
+   team (the claim itself already required a lay that pays the opening, see
+   `canPickUpDiscard`).
 
-- The engine's `discard` really holds four cards before the sweep
-  (`7D, 8C#1, 4C#1, AC#1`), and the copy loop's bound is `3`.
-- A straight `for (let i = 0; i < n - 1; i++)` over that array, logging
-  `i + ":" + card.id`, prints only `0:7D` and `1:8C#1` — the third index never
-  executes in this harness.
-- The same loop in a standalone test file prints all indices.
-- The sweep behaves correctly in standalone runs (e.g. a three-card pile of
-  `4♣, 5♣, 6♣` under an ace sweeps `5♣` and `6♣` as expected).
-
-That suggests a harness-level oddity (the tests import the server pieces,
-including Express, and something patches array behaviour), not a rules bug.
-Next step: reproduce with a minimal test file that imports exactly what
-`tests/engine.test.ts` imports, and bisect which import breaks the loop bound.
+Both are covered by `tests/engine.test.ts` (sweep by id, claim-then-lay, and
+the refusal paths that put the pile back untouched).

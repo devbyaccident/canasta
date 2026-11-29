@@ -79,13 +79,15 @@ test("deck has 108 unique cards including 4 jokers", () => {
 });
 
 test("card values follow the house rules", () => {
+  // House variation: 4–10 are worth their number, face cards 10.
+  for (const rank of ["4", "5", "6", "7", "8", "9", "10"] as const) {
+    assert.equal(cardValue(card(`${rank}♠`)), Number(rank), rank);
+  }
+  assert.equal(cardValue(card("K♠")), 10);
+  assert.equal(cardValue(card("Q♠")), 10);
+  assert.equal(cardValue(card("J♠")), 10);
   assert.equal(cardValue(card("A♠")), 20);
-  assert.equal(cardValue(card("K♠")), 5);
-  assert.equal(cardValue(card("Q♠")), 5);
-  assert.equal(cardValue(card("J♠")), 5);
-  assert.equal(cardValue(card("8♠")), 10);
-  assert.equal(cardValue(card("7♠")), 5);
-  assert.equal(cardValue(card("3♠")), 5);
+  assert.equal(cardValue(card("3♠")), 3);
   assert.equal(cardValue(card("3♥")), 100);
   assert.equal(cardValue(card("2♠")), 20);
   assert.equal(cardValue(card("JOKER")), 50);
@@ -109,15 +111,17 @@ test("wild limit keeps more naturals than wilds", () => {
 // Dealing
 // ---------------------------------------------------------------------------
 
-test("deal gives 11 cards each and reveals red threes", () => {
+test("deal gives 11 cards each and leaves red threes in hand", () => {
   const game = newGame();
   for (let s = 0; s < 4; s++) {
     assert.equal(handSize(game, s), 11);
-    assert.equal(game.seats[s]!.hand.filter(isRedThree).length, 0);
   }
+  // Red 3s are the player's to show, so none are swept away on the deal; a
+  // red 3 on the pile is not revealed either.
+  assert.equal(game.redThrees.length, 0);
   assert.equal(game.discard.length, 1);
-  assert.equal(isRedThree(game.discard[0]!), false);
-  assert.equal(game.stock.length + game.discard.length + game.redThrees.length + 44, 108);
+  const inHands = game.seats.reduce((n, p) => n + (p?.hand.length ?? 0), 0);
+  assert.equal(game.stock.length + game.discard.length + inHands + game.redThrees.length, 108);
 });
 
 // ---------------------------------------------------------------------------
@@ -137,12 +141,13 @@ test("a fresh deal cannot take the discard pile without a matching card", () => 
 test("a claimed pile waits on the table until its top card is laid", () => {
   const game = newGame();
   startTurn(game, 0);
-  // Two kings of the pile's rank are 10 each, 15 with the top: under 60.
+  // One king of the pile's rank is 10, 20 with the top: under 60.
+  give(game, 0, [card("K♠"), card("9♠")]);
+  game.discard = [card("5♦"), card("K♣")];
+  assert.equal(canPickUpDiscard(game, 0), false);
+  // Two kings in hand plus the top are 30 — still not the 60 to open.
   give(game, 0, [card("K♠"), card("K♥"), card("9♠")]);
   game.discard = [card("5♦"), card("K♦"), card("K♣")];
-  assert.equal(canPickUpDiscard(game, 0), false);
-  // Three naturals in hand plus the top make 20 — still not the 60 to open.
-  give(game, 0, [card("K♠"), card("K♥"), card("K♦"), card("9♠")]);
   assert.equal(canPickUpDiscard(game, 0), false);
   // Aces are 20 each: four of them open the team for 80.
   const aces = [card("A♠"), card("A♥"), card("A♦"), card("9♠")];
@@ -460,8 +465,8 @@ test("wilds count toward the minimum but may not equal the naturals", () => {
     cardIds: ["9S#1", "9H", "9D", "2C#1", "2D"],
   });
   assert.equal(ok.ok, true, ok.error);
-  // 3 x 9 + 2 + 2
-  assert.equal(ok.state!.teams[0]!.meldValue, 70);
+  // 3 x 9 + 2 wilds at 20 each
+  assert.equal(ok.state!.teams[0]!.meldValue, 67);
 
   const badGame = meldTurn([card("9♠"), card("9♥"), card("9♦"), card("2♣"), card("2♦"), card("2♠", 1)]);
   const tooMany = act(badGame, 0, {
@@ -581,8 +586,8 @@ test("hand penalties and red three bonus are applied", () => {
     wentOutSeat: 1,
     wentOutHand: [],
   });
-  // K = -5, 9 = -10
-  assert.equal(result.scores.find((s) => s.seat === 0)!.handPenalty, -15);
+  // K = -10, 9 = -9
+  assert.equal(result.scores.find((s) => s.seat === 0)!.handPenalty, -19);
   const b = result.scores.find((s) => s.seat === 1)!;
   assert.equal(b.handPenalty, 0);
   assert.equal(b.total, 100); // going-out bonus
@@ -668,13 +673,15 @@ test("rules: a lower opening threshold accepts a smaller opening", () => {
       cardIds: game.seats[0]!.hand.filter((c) => c.rank === rank).map((c) => c.id),
     });
   };
-  // Three 8s = 30: exactly the threshold, so it opens. Under the house rules
-  // the same meld is 30 short.
+  // Three 8s = 24: under the 30 threshold, so it cannot open on its own.
   const small = meld([card("8♠"), card("8♥"), card("8♦"), card("9♠")], "8");
-  assert.equal(small.ok, true, small.error);
-  assert.equal(small.state?.teams[0]!.onBoard, true);
+  assert.equal(small.ok, false);
+  // A fourth 8 makes 32, which clears the 30 threshold.
+  const opens = meld([card("8♠"), card("8♥"), card("8♦"), card("8♣"), card("9♠")], "8");
+  assert.equal(opens.ok, true, opens.error);
+  assert.equal(opens.state?.teams[0]!.onBoard, true);
 
-  // 25 is still below 30.
+  // Five 5s are 25: still below 30.
   const tooSmall = meld([card("5♠"), card("5♥"), card("5♦"), card("5♣"), card("9♠")], "5");
   assert.equal(tooSmall.ok, false);
   assert.match(String(tooSmall.error), /30 points/);
@@ -908,8 +915,8 @@ function roundOf(hands: Card[][], opts: {
 
 test("a red 3 left in hand costs 100, never scores", () => {
   const result = roundOf([[card("3♥"), card("K♠")], [], [], []]);
-  // 3♥ = -100, K♠ = -5
-  assert.equal(result.scores[0]!.handPenalty, -105);
+  // 3♥ = -100, K♠ = -10
+  assert.equal(result.scores[0]!.handPenalty, -110);
   assert.equal(result.scores[0]!.redThreeBonus, 0, "a red 3 in hand never scores a bonus");
 });
 
@@ -924,6 +931,91 @@ test("red 3s revealed score 100 each for their team", () => {
   const team1 = result.teamScores[1]!;
   assert.equal(team0, 200, "both of team 0's reds count");
   assert.equal(team1, 100);
+});
+
+// ---------------------------------------------------------------------------
+// Red 3s the player shows
+// ---------------------------------------------------------------------------
+
+test("showing a red 3 scores it and draws a replacement", () => {
+  const game = meldTurn([card("3♥"), card("9♠"), card("9♥"), card("9♦"), card("4♣")]);
+  game.teams[0]!.onBoard = true;
+  game.stock.push(card("K♣"));
+  const res = act(game, 0, { type: "play-red-three", cardId: card("3♥").id });
+  assert.equal(res.ok, true, res.error);
+  const s = res.state!;
+  assert.equal(s.redThrees.length, 1);
+  assert.equal(s.redThrees[0]!.card.id, card("3♥").id);
+  assert.equal(s.seatTeams[s.redThrees[0]!.seat], s.seatTeams[0]);
+  // The 3 left the hand and the replacement came straight in.
+  assert.equal(s.seats[0]!.hand.some((c) => c.id === card("3♥").id), false);
+  assert.equal(s.seats[0]!.hand.some((c) => c.id === card("K♣").id), true);
+  assert.equal(s.seats[0]!.hand.length, game.seats[0]!.hand.length);
+});
+
+test("a red 3 cannot be shown before the team is on the board", () => {
+  const game = meldTurn([card("3♥"), card("9♠"), card("9♥"), card("9♦"), card("4♣")]);
+  const res = act(game, 0, { type: "play-red-three", cardId: card("3♥").id });
+  assert.equal(res.ok, false);
+  assert.match(res.error!, /on the board/);
+});
+
+test("showing a red 3 is not a lay: a discard still ends the turn", () => {
+  const game = meldTurn([card("3♥"), card("9♠"), card("9♥"), card("9♦"), card("4♣")]);
+  game.teams[0]!.onBoard = true;
+  const shown = act(game, 0, { type: "play-red-three", cardId: card("3♥").id });
+  assert.equal(shown.ok, true, shown.error);
+  assert.equal(shown.state!.meldedThisTurn, false);
+  const discard = act(shown.state!, 0, { type: "discard", cardId: card("4♣").id });
+  assert.equal(discard.ok, true, discard.error);
+  assert.equal(discard.state!.currentSeat, 1);
+});
+
+test("only a red 3 can be shown", () => {
+  const game = meldTurn([card("3♠"), card("9♠"), card("9♥"), card("9♦"), card("4♣")]);
+  game.teams[0]!.onBoard = true;
+  const res = act(game, 0, { type: "play-red-three", cardId: card("3♠").id });
+  assert.equal(res.ok, false);
+});
+
+test("a red 3 on top of the pile is claimed by showing it", () => {
+  const game = newGame();
+  startTurn(game, 0);
+  give(game, 0, [card("9♠"), card("9♥"), card("9♦"), card("4♣")]);
+  game.discard = [card("7♦"), card("3♦")];
+  // Not on the board yet: no lay can pay for the pile, and a 3 is never laid.
+  assert.equal(canPickUpDiscard(game, 0), false);
+  game.teams[0]!.onBoard = true;
+  game.stock.push(card("K♣", 1));
+  assert.equal(canPickUpDiscard(game, 0), true);
+  const claimed = act(game, 0, { type: "draw-discard" });
+  assert.equal(claimed.ok, true, claimed.error);
+  assert.equal(claimed.state!.pileTakenBy, 0);
+  const shown = act(claimed.state!, 0, { type: "play-red-three", cardId: card("3♦").id });
+  assert.equal(shown.ok, true, shown.error);
+  const s = shown.state!;
+  assert.equal(s.redThrees.length, 1);
+  assert.equal(s.redThrees[0]!.card.id, card("3♦").id);
+  // The pile is gone, its under-card came into the hand, and so did the draw.
+  assert.equal(s.discard.length, 0);
+  assert.equal(s.pileTakenBy, null);
+  const ids = s.seats[0]!.hand.map((c) => `${c.rank}${c.suit}`);
+  assert.ok(ids.includes("7D"));
+  assert.ok(ids.includes("KC"));
+  assert.ok(!ids.includes("3D"));
+  assert.equal(game.teams[0]!.score, 0);
+});
+
+test("threes are refused in a set and in a run", () => {
+  const set = meldTurn([card("3♥"), card("3♥", 1), card("3♦"), card("9♠")]);
+  set.teams[0]!.onBoard = true;
+  const asSet = act(set, 0, { type: "meld", meldId: null, rank: "3", cardIds: [card("3♥").id, card("3♥", 1).id, card("3♦").id] });
+  assert.equal(asSet.ok, false);
+
+  const run = meldTurn([card("3♠"), card("4♣"), card("5♣"), card("6♣"), card("9♠")]);
+  run.teams[0]!.onBoard = true;
+  const asRun = act(run, 0, { type: "meld", meldId: null, rank: "3", cardIds: [card("3♠").id, card("4♣").id, card("5♣").id], shape: "run", startSuit: "C" });
+  assert.equal(asRun.ok, false);
 });
 
 test("all four red 3s double only when the room switches it on", () => {
@@ -961,7 +1053,7 @@ test("a round adds melds, subtracts hands, and pays going out once", () => {
     canasta: false,
     closed: true,
   } as never);
-  game.teams[0]!.meldValue = 15;
+  game.teams[0]!.meldValue = 30;
   give(game, 0, []);
   give(game, 1, [card("A♠"), card("5♣")]);
   give(game, 2, []);
@@ -980,9 +1072,9 @@ test("a round adds melds, subtracts hands, and pays going out once", () => {
   const out = applyAction(game, 0, { type: "go-out" });
   assert.equal(out.ok, true, out.error);
   assert.equal(out.state!.phase, "roundOver");
-  // Team 0: K meld 15 + Q meld 35 + clean canasta 300 + going out 100, plus
-  // whatever red threes the deal revealed for this team.
-  // Team 1: hands (-25) + (-5) = -30, plus its own revealed red threes.
+  // Team 0: K meld 30 + Q meld 70 + clean canasta 300 + going out 100, plus
+  // whatever red threes the round showed for this team.
+  // Team 1: hands (-25) + (-3) = -28, plus its own shown red threes.
   const redPoints = (team: number) => {
     const count = out.state!.redThrees.filter((r) => out.state!.seatTeams[r.seat] === team).length;
     return count * out.state!.rules.redThreeBonus;
@@ -991,15 +1083,15 @@ test("a round adds melds, subtracts hands, and pays going out once", () => {
   const bySeat = (seat: number) => lines2.find((l) => l.seat === seat)!;
   // Team-level points are shared across the team's two lines.
   const team0 = bySeat(0).meldPoints + bySeat(0).canastaBonuses + bySeat(0).redThreeBonus + bySeat(2).meldPoints + bySeat(2).canastaBonuses + bySeat(2).redThreeBonus;
-  assert.equal(team0, 450 + redPoints(0), "K 15 + Q 35 + clean canasta 300 + going out 100 + red threes");
+  assert.equal(team0, 500 + redPoints(0), "K 30 + Q 70 + clean canasta 300 + going out 100 + red threes");
   assert.equal(bySeat(1).handPenalty, -25, "A♠ (-20) + 5♣ (-5)");
-  assert.equal(bySeat(3).handPenalty, -5, "black 3 at face value");
+  assert.equal(bySeat(3).handPenalty, -3, "black 3 at face value");
   assert.deepEqual(out.state!.teams.map((t) => t.score), [lines2.filter((l) => l.seat % 2 === 0).reduce((a, l) => a + l.total, 0), lines2.filter((l) => l.seat % 2 === 1).reduce((a, l) => a + l.total, 0)]);
   const sum = (team: number) => lines2.filter((l) => (l.seat % 2) === team).reduce((a, l) => a + l.total, 0);
   assert.equal(sum(0), out.state!.teams[0]!.score, "the per-seat lines add up to the team total");
   assert.equal(sum(1), out.state!.teams[1]!.score);
-  // Team 1 holds only its penalties plus its red threes: -25 - 5 + reds.
-  assert.equal(out.state!.teams[1]!.score, -30 + redPoints(1));
+  // Team 1 holds only its penalties plus its red threes: -25 - 3 + reds.
+  assert.equal(out.state!.teams[1]!.score, -28 + redPoints(1));
 });
 
 // ---------------------------------------------------------------------------
@@ -1023,32 +1115,29 @@ test("a turn draws exactly once: no card is drawn by melding or discarding", () 
   assert.equal(discard.state!.stock.length, stockBefore);
 });
 
-test("drawing from the stock draws one card, plus one replacement per red three", () => {
+test("drawing from the stock draws exactly one card, red three or not", () => {
   const game = newGame();
   startTurn(game, 0);
   // Put a known card on top of the stock.
   game.stock.push(card("9♠", 1));
   const res = act(game, 0, { type: "draw-stock" });
   assert.equal(res.ok, true, res.error);
-  // One non-red card: exactly one card gained, no red threes recorded.
   assert.equal(res.state!.seats[0]!.hand.some((c) => c.id === card("9♠", 1).id), true);
   assert.equal(res.state!.redThrees.length, game.redThrees.length);
   assert.equal(res.state!.stage, "mustMeldOrDiscard");
 
-  // A red three under it: the player gets the next card instead, and the red
-  // three is recorded for their team.
+  // A red three is drawn into the hand and scores nothing until it is shown.
   const red = newGame();
   startTurn(red, 0);
-  red.stock.push(card("9♠", 1)); // replacement for the red 3
+  red.stock.push(card("9♠", 1));
   red.stock.push(card("3♦", 1)); // top card: a red 3
   const before = red.redThrees.length;
   const handBefore = red.seats[0]!.hand.length;
   const drew = act(red, 0, { type: "draw-stock" });
   assert.equal(drew.ok, true, drew.error);
-  assert.equal(drew.state!.redThrees.length, before + 1);
-  assert.equal(drew.state!.seats[0]!.hand.length, handBefore + 1, "one non-red card for the hand");
-  const last = drew.state!.redThrees[drew.state!.redThrees.length - 1]!;
-  assert.equal(drew.state!.seatTeams[last.seat], drew.state!.seatTeams[0], "the red three belongs to the drawing team");
+  assert.equal(drew.state!.redThrees.length, before, "not scored until the player shows it");
+  assert.equal(drew.state!.seats[0]!.hand.length, handBefore + 1);
+  assert.equal(drew.state!.seats[0]!.hand.some((c) => c.id === card("3♦", 1).id), true);
 });
 
 // ---------------------------------------------------------------------------
@@ -1848,6 +1937,9 @@ function claimTurn(hand: Card[] = [card("A♠"), card("A♥"), card("A♦"), car
   const game = newGame();
   startTurn(game, 0);
   give(game, 0, hand);
+  // Opening money is paid up front: these tests are about the pile, so the
+  // team is already on the board and only the lay's shape is tested.
+  game.teams[0]!.onBoard = true;
   // The pile's own copies, so its ids are distinct from the dealt hand's.
   game.discard = [card("4♣"), card("A♣")];
   return game;
@@ -1855,9 +1947,11 @@ function claimTurn(hand: Card[] = [card("A♠"), card("A♥"), card("A♦"), car
 
 test("laying the top card brings the rest of the pile into the hand", () => {
   // Three cards under the top, so the sweep has more than one to hand over.
+  // Card ids are taken from this game's own deck: a copy made from the module
+  // deck can carry the same id as a card already in someone else's hand.
   const game = claimTurn([card("A♠"), card("A♥"), card("A♦"), card("5♠")]);
-  const under = [card("7♦"), card("8♣"), card("4♣")];
-  const top = card("A♣");
+  const under = [card("7♦"), card("8♣", 1), card("4♣", 1)];
+  const top = card("A♣", 1);
   game.discard = [...under, top];
   const claimed = act(game, 0, { type: "draw-discard" });
   assert.equal(claimed.ok, true, claimed.error);
@@ -1874,16 +1968,9 @@ test("laying the top card brings the rest of the pile into the hand", () => {
   assert.deepEqual(after.teams[0]!.melds[0]!.cards.map((c) => c.id).sort(), [...ids].sort());
   assert.equal(after.discard.length, 0);
   assert.equal(after.pileTakenBy, null);
-  // Every card that sat under the top is in the hand now, next to the 5♠.
+  // Every card that sat under the top is in the hand now, and nothing else.
   const held = after.seats[0]!.hand;
-  for (const c of under) {
-    assert.ok(
-      held.some((h) => h.rank === c.rank && h.suit === c.suit),
-      `${c.rank} of ${c.suit} did not come into the hand`,
-    );
-  }
-  assert.equal(held.length, hand.length - ids.length + under.length);
-  assert.ok(held.some((c) => c.rank === "5" && c.suit === "S"));
+  assert.deepEqual(held.map((h) => h.id).sort(), [...under, card("5♠")].map((c) => c.id).sort());
 });
 
 test("discarding instead sends the claimed pile back untouched", () => {

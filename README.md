@@ -120,8 +120,8 @@ defaults, not a single official standard.
 
 - Two decks including 4 jokers (2–4 decks per room). 11 cards each; the top
   card of the stock starts the discard pile.
-- **Values**: 8/9/10 = 10, 4/5/6/7/J/Q/K and black 3 = 5, aces 20, 2s 20,
-  jokers 50, red 3s 100.
+- **Values**: 4–10 are worth their number (an 8 is 8), J/Q/K = 10, aces and
+  2s = 20, red 3s = 100, jokers = 50, black 3s = 3.
 - **A lay** is a set or a run. You may lay either at any time.
 - **Sets** are three or more cards of one rank. **Wilds** are 2s and jokers; they
   stand in for any card. A lay is **three or more cards**, and the only wild rule
@@ -141,9 +141,13 @@ defaults, not a single official standard.
   against the opening minimum, so several small lays can open together.
 - **The discard pile** starts on a natural card: a 2 or joker dealt to it is
   shuffled back into the stock.
-- **Red 3s** score 100 and are replaced from the stock with an extra draw (which
-  can cascade).
-- **Black 3s** cannot be laid; discarding one blocks the discard pile.
+- **Red 3s** are not swept away on the deal: they stay in your hand until it is
+  your turn and your team is on the board. Tap one to show it — 100 for the
+  team and a replacement drawn from the stock straight away. A red 3 can be
+  taken with the pile (by showing it, once your team is on the board) and then
+  played the same way. One still in hand at the end costs 100.
+- **Threes are never laid**: no set or run holds a red 3 or a black 3. A black
+  3 is only ever discarded, and it blocks the pile while it sits on top.
 - **Discard pile**: anyone may take it on their turn as long as no black 3 is on
   top and the top card can be used with cards in hand (one card of its rank is
   enough) or on their team's table.
@@ -159,9 +163,9 @@ defaults, not a single official standard.
 - **Scoring** happens at the end of the round: the cards on each team's table
   are counted and the cards still in every hand are subtracted. A red 3 left in
   hand costs 100.
-- **Drawing**: one card at the start of a turn (stock or, when allowed, the
-  pile), plus one replacement for each red 3 turned up. Playing cards from your
-  hand never draws.
+- **Drawing**: one card at the start of a turn, from the stock or (when
+  allowed) the pile. The only extra draws are the replacement you get for
+  showing a red 3. Playing cards from your hand never draws.
 - **Stealing wilds**: a 2 or joker sitting in a lay that is not yet a canasta
   can be swapped out, on your turn, for the natural card it stands for — a card
   of that lay's rank, or, in a run, the card of the gap it fills, in the run's

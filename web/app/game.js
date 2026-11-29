@@ -158,7 +158,7 @@ function send(action) {
 }
 
 // Debug hook for browser tests: lets a test inspect the live engine copy.
-globalThis.__canasta = { game: () => game(), me };
+globalThis.__canasta = { game: () => game(), me, view: () => state.app?.view ?? null };
 
 // ---------------------------------------------------------------------------
 // Turn alerting (in-tab; Web Push covers the closed-tab case)
@@ -798,21 +798,22 @@ function stepAction(step) {
     : { type: "meld", meldId: step.meldId, rank: step.rank, cardIds: step.cardIds };
 }
 
-/** Card points, mirroring src/shared/cards.ts (the hand is the player's own). */
+/**
+ * Card points, mirroring src/shared/cards.ts (the hand is the player's own).
+ * House variation: 4–10 are worth their number, face cards 10.
+ */
 function cardValue(c) {
   if (c.rank === "JOKER") return 50;
   if (c.rank === "2") return 20;
   if (c.rank === "A") return 20;
-  if (c.rank === "3") return c.suit === "H" || c.suit === "D" ? 100 : 5;
-  if (c.rank === "K" || c.rank === "Q" || c.rank === "J") return 5;
-  if (c.rank === "10" || c.rank === "9" || c.rank === "8") return 10;
-  return 5;
+  if (c.rank === "3") return c.suit === "H" || c.suit === "D" ? 100 : 3;
+  if (c.rank === "K" || c.rank === "Q" || c.rank === "J") return 10;
+  return Number(c.rank);
 }
 
 function takeable() {
   const g = game();
-  const my = me();
-  return !!g && !!my && g.currentSeat === my.seat && g.phase === "playing" &&
+  return !!g && !!me() && g.currentSeat !== undefined && g.phase === "playing" &&
     g.stage === "mustDraw" && g.discardPickupAllowed;
 }
 
@@ -926,11 +927,20 @@ function renderHand(g, mySeat) {
   const el = $("#hand");
   el.replaceChildren();
   const myTurn = g.currentSeat === mySeat && g.stage === "mustMeldOrDiscard";
+  // A red 3 can be shown for 100 once the team is on the board; the engine
+  // then draws the replacement. It is never laid, so it is a tap of its own.
+  const myTeam = g.seatTeams?.[mySeat] ?? 0;
+  const canShowRed = g.currentSeat === mySeat && g.phase === "playing" && g.onBoard?.[myTeam] === true;
   for (const card of orderedHand(state.hand)) {
     const selected = state.selected.has(card.id);
+    const red = card.rank === "3" && (card.suit === "H" || card.suit === "D");
     const node = cardEl(card, {
       selected,
       onClick: () => {
+        if (red && canShowRed && !selected) {
+          send({ type: "play-red-three", cardId: card.id });
+          return;
+        }
         if (!myTurn) return;
         if (state.selected.has(card.id)) {
           state.selected.delete(card.id);
@@ -941,6 +951,13 @@ function renderHand(g, mySeat) {
         render();
       },
     });
+    if (red) {
+      node.classList.toggle("red-three-showable", canShowRed);
+      if (canShowRed) {
+        node.title = "Tap to show this red 3 for 100 and draw a replacement";
+        node.setAttribute("aria-label", `Show ${describe(card)} for 100`);
+      }
+    }
     node.classList.add("hand-card");
     el.append(node);
   }
