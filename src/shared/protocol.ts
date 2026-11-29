@@ -22,6 +22,11 @@ export type ClientMessage =
   /** Host only, lobby only: undo a host pairing between two seats. */
   | { t: "unpair-seats"; a: number; b: number }
   | { t: "start-game" }
+  /**
+   * Development only (server started with DEV_DEAL=1): the hands the next
+   * start-game should deal, per seat. Ignored otherwise.
+   */
+  | { t: "dev-deal"; hands: Record<number, string[]> }
   | { t: "leave" }
   | { t: "action"; action: ClientAction }
   | { t: "next-round" }

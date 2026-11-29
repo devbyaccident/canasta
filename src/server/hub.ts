@@ -44,6 +44,8 @@ const GRACE_MS = 5 * 60 * 1000;
 export class Hub {
   readonly store: Store;
   private rooms = new Map<string, Room>();
+  /** Dev only: hands queued for the next start-game (see DEV_DEAL). */
+  private devHands?: Record<number, string[]>;
   private byCode = new Map<string, string>();
   private conns = new Set<Conn>();
 
@@ -344,6 +346,15 @@ export class Hub {
         return;
       }
 
+      case "dev-deal": {
+        // Dev only: the next start-game deals the hands named in `msg.hands`.
+        if (process.env.DEV_DEAL !== "1") return;
+        const ctx = this.context(conn);
+        if (!ctx || ctx.seat !== ctx.room.hostSeat) return;
+        this.devHands = (msg.hands ?? {}) as Record<number, string[]>;
+        return;
+      }
+
       case "start-game": {
         const ctx = this.context(conn);
         if (!ctx) return;
@@ -380,7 +391,10 @@ export class Hub {
         const names = ctx.room.seats.map((s) => s?.name ?? "");
         ctx.room.teams = teams;
         ctx.room.phase = "playing";
-        ctx.room.game = createGame({ names, teams, rules: ctx.room.rules });
+        // DEV_DEAL=1 lets a local browser test choose hands ("{ t: \"dev-deal\" }").
+        const devHands = process.env.DEV_DEAL === "1" ? this.devHands : undefined;
+        ctx.room.game = createGame({ names, teams, rules: ctx.room.rules, ...(devHands ? { hands: devHands } : {}) });
+        this.devHands = undefined;
         // The engine tracks turn order by seat; bots must stay "present" even
         // though they have no connection, or a bot hands the turn to itself.
         for (const [seat, bot] of ctx.room.seats.entries()) {

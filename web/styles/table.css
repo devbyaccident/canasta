@@ -579,6 +579,7 @@
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+  margin-top: 6px;
 }
 
 .controls .hint {
@@ -598,6 +599,15 @@
   flex-wrap: wrap;
   width: 100%;
   font-size: 0.85rem;
+  /* Its own block under the buttons, with a little air from the hand. */
+  margin-top: 4px;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.meld-editor > span {
+  flex: 1 1 100%;
 }
 
 /* Set / run choice while laying a meld. */
@@ -852,4 +862,48 @@
     min-width: 52px;
     padding: 0 6px;
   }
+}
+
+/* The lay picked on the table while cards are being added to it. */
+.meld.targeting {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  background: rgba(242, 181, 68, 0.12);
+}
+
+/* Several lays being put together for one turn (the opening total). */
+.draft {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.draft-head {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.draft-head.ok {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.draft-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.draft-tile {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.1);
 }

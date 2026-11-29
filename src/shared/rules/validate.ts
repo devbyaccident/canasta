@@ -83,10 +83,11 @@ export interface RunSpan {
 
 /**
  * Work out where the naturals of run `cards` sit and what each wild fills.
- * Wilds must land in a hole between two naturals (never below the lowest or
- * above the highest), and every natural must share `suit` if one is given.
- * Returns null when no reading of the wilds is legal — callers turn that into
- * a message, since "which hole" depends on the attempt.
+ * Every natural must share `suit` if one is given. Wilds fill the holes inside
+ * the run first; any wild beyond that fills the ends (below the low end, then
+ * above the high end), so 2 naturals + 1 wild reads as J + Joker(Q) below it
+ * or Joker(Q) + K above it. Returns null when no reading is legal — callers
+ * turn that into a message, since "which hole" depends on the attempt.
  */
 export function runSpan(cards: Card[], suit?: Suit): RunSpan | null {
   const naturals = cards.filter((c) => !isWild(c));
@@ -97,19 +98,33 @@ export function runSpan(cards: Card[], suit?: Suit): RunSpan | null {
   if (idx.some((i) => i < 0)) return null;
   if (new Set(idx).size !== idx.length) return null; // one rank twice
   const unique = new Set(idx);
-  const low = Math.min(...idx);
-  const high = Math.max(...idx);
-  // Every wild fills an interior hole, so there must be exactly that many.
-  const holes: number[] = [];
+  let low = Math.min(...idx);
+  let high = Math.max(...idx);
+  const slots: number[] = [];
   for (let i = low + 1; i < high; i++) {
-    if (!unique.has(i)) holes.push(i);
+    if (!unique.has(i)) slots.push(i);
   }
-  if (holes.length !== wilds.length) return null;
+  // Extra wilds extend the run at the ends. A wild cannot go below the 3 or
+  // above the king: a wild there would be the 2 or the ace, which is not in a
+  // run, so an over-long wild list has no legal reading.
+  let spare = wilds.length - slots.length;
+  while (spare > 0 && low > 0) {
+    low--;
+    slots.push(low);
+    spare--;
+  }
+  while (spare > 0 && high < RUN_RANKS.length - 1) {
+    high++;
+    slots.push(high);
+    spare--;
+  }
+  if (spare > 0) return null;
+  slots.sort((a, b) => a - b);
   return {
     low: RUN_RANKS[low]!,
     high: RUN_RANKS[high]!,
     naturals: RUN_RANKS.filter((_, i) => unique.has(i)),
-    wildRanks: holes.map((i) => RUN_RANKS[i]!),
+    wildRanks: slots.map((i) => RUN_RANKS[i]!),
   };
 }
 
@@ -121,7 +136,7 @@ export function runBounds(cards: Card[]): { low: Rank; high: Rank } | null {
   return { low: RUN_RANKS[Math.min(...idx)]!, high: RUN_RANKS[Math.max(...idx)]! };
 }
 
-/** Order a run's cards low to high with each wild in the hole it fills. */
+/** Order a run's cards low to high, each wild where it fills a hole. */
 export function sortRun(cards: Card[]): Card[] {
   const span = runSpan(cards);
   if (!span) {
@@ -131,11 +146,12 @@ export function sortRun(cards: Card[]): Card[] {
   const naturals = new Map(cards.filter((c) => !isWild(c)).map((c) => [c.rank, c]));
   const wilds = cards.filter(isWild).slice();
   const out: Card[] = [];
+  // The span already covers end wilds, so every slot is either a natural or
+  // one wild's landing spot.
   for (let i = runRankIndex(span.low); i <= runRankIndex(span.high); i++) {
     const rank = RUN_RANKS[i]!;
     const natural = naturals.get(rank);
-    if (natural) out.push(natural);
-    else out.push(wilds.shift()!);
+    out.push(natural ?? wilds.shift()!);
   }
   out.push(...wilds);
   return out;
@@ -145,7 +161,11 @@ function compareRun(a: Card, b: Card): number {
   return runRankIndex(a.rank) - runRankIndex(b.rank) || (a.suit < b.suit ? -1 : a.suit > b.suit ? 1 : 0);
 }
 
-/** Same-suit, hole-free sequence with wilds only in the middle. */
+/**
+ * A run: 3 or more cards of one suit in order. Wilds may sit anywhere — a gap
+ * in the middle or either end — and the only rule that ties a lay to its
+ * wilds is the same one sets use: more naturals than wilds.
+ */
 export function validateRunShape(
   rules: GameRules,
   cards: Card[],
@@ -154,31 +174,25 @@ export function validateRunShape(
   const naturals = cards.filter((c) => !isWild(c));
   const wilds = cards.filter((c) => isWild(c));
   if (cards.some(isUnmeldable)) return "Threes cannot be laid.";
-  if (naturals.length < Math.max(3, rules.minNaturals)) {
-    return `A run needs at least ${Math.max(3, rules.minNaturals)} natural cards.`;
-  }
+  if (naturals.length === 0) return "A run needs at least one natural card.";
+  if (cards.length < 3) return "A run needs at least three cards.";
   if (cards.length > rules.maxMeldSize) {
     return `A lay cannot grow beyond ${rules.maxMeldSize} cards.`;
   }
   const suit = startSuit ?? (naturals[0]!.suit as Suit);
   if (naturals.some((c) => c.suit !== suit)) return "A run is all one suit.";
   if (naturals.some((c) => runRankIndex(c.rank) < 0)) return "That card cannot be in a run.";
-  // The run is the ladder of naturals; every wild must fill a hole *between*
-  // two of them, so a wild at either end is refused however many are held.
   const idx = naturals.map((c) => runRankIndex(c.rank));
   if (new Set(idx).size !== idx.length) return "A run cannot hold the same card twice.";
-  const low = Math.min(...idx);
-  const high = Math.max(...idx);
-  const holes: number[] = [];
-  for (let i = low + 1; i < high; i++) if (!idx.includes(i)) holes.push(i);
-  if (wilds.length > holes.length) {
-    return holes.length === 0
-      ? "A run must be an unbroken sequence of one suit."
-      : "A wild may only fill a gap inside the run, not extend its end.";
+  if (wilds.length >= naturals.length) {
+    const w = wilds.length === 1 ? "1 wild" : `${wilds.length} wilds`;
+    return `A lay needs more natural cards than wilds (${naturals.length} natural${naturals.length === 1 ? "" : "s"}, ${w}).`;
   }
-  if (holes.length > wilds.length) return "A gap in the run needs a wild to fill it.";
-  if (wilds.length > maxWilds(naturals.length)) {
-    return `Too many wild cards for ${naturals.length} naturals (max ${maxWilds(naturals.length)}).`;
+  // The wilds must have somewhere to sit: every rank they did not cover,
+  // from the 3 up to the king.
+  const room = RUN_RANKS.length - naturals.length;
+  if (wilds.length > room) {
+    return "Those wilds do not fit in the run: there is no gap left for them.";
   }
   return null;
 }
@@ -214,8 +228,8 @@ export function validateMeldShape(
   if (naturals.length + wilds.length > rules.maxMeldSize) {
     return `A lay cannot grow beyond ${rules.maxMeldSize} cards.`;
   }
-  if (wilds.length > maxWilds(naturals.length)) {
-    return `Too many wild cards for ${naturals.length} naturals (max ${maxWilds(naturals.length)}).`;
+  if (wilds.length >= naturals.length) {
+    return `A lay needs more natural cards than wilds (${naturals.length} natural${naturals.length === 1 ? "" : "s"}, ${wilds.length} wild${wilds.length === 1 ? "" : "s"}).`;
   }
   return null;
 }
@@ -253,27 +267,47 @@ export function validateAddToMeld(
     if (combined.length > rules.maxMeldSize) {
       return `A lay cannot grow beyond ${rules.maxMeldSize} cards.`;
     }
-    // Only the run's two ends may be extended; an interior rank is a gap,
-    // which only a wild fills (and a wild's hole is already taken).
-    for (const card of cards) {
-      if (isWild(card)) {
-        return "A wild may only fill a gap inside a run; the ends take naturals.";
-      }
-      if (card.rank === "3" || card.rank === "JOKER") return "Threes cannot be laid.";
-      const suit = meld.startSuit ?? meld.cards.find((c) => !isWild(c))?.suit;
-      if (card.suit !== suit) return "A run is all one suit.";
-      const bounds = runBounds(meld.cards);
-      if (bounds) {
-        const i = runRankIndex(card.rank);
-        const low = runRankIndex(bounds.low);
-        const high = runRankIndex(bounds.high);
-        if (i !== low - 1 && i !== high + 1) {
-          return "A run only grows at either end.";
-        }
-      }
+    const suit = meld.startSuit ?? meld.cards.find((c) => !isWild(c))?.suit;
+    // A wild may only take a gap: an end that is still missing its card.
+    // Adding it inside a full run would rewrite card values already counted.
+    const span = runSpan(combined);
+    if (wilds > 0 && span && wilds > span.wildRanks.length) {
+      return "A wild may only fill a gap in the run.";
     }
-    if (wilds > maxWilds(naturals)) {
-      return `Too many wild cards for ${naturals} naturals (max ${maxWilds(naturals)}).`;
+    for (const card of cards) {
+      if (card.rank === "3" && !isWild(card)) return "Threes cannot be laid.";
+      if (isWild(card)) continue;
+      if (card.suit !== suit) return "A run is all one suit.";
+    }
+    // Every natural is checked against the run as it stands now. A card can go
+    // straight on at either end, or fill a hole a wild left inside the run
+    // (K-Joker-J still wants its Q).
+    const naturalRanks = [...meld.cards, ...cards].filter((c) => !isWild(c)).map((c) => runRankIndex(c.rank));
+    if (new Set(naturalRanks).size !== naturalRanks.length) return "A run cannot hold one rank twice.";
+    // Each natural must land on a square the run does not already cover: the
+    // next one at either end, or a hole a wild left inside. The cards below the
+    // run's low read from the bottom up (9 then 10 under a J–K run), the cards
+    // above its high from the top down.
+    const before = runSpan(meld.cards);
+    if (!before) return "A run only grows at either end.";
+    const low0 = runRankIndex(before.low);
+    const high0 = runRankIndex(before.high);
+    const added = cards.filter((c) => !isWild(c)).map((c) => runRankIndex(c.rank));
+    // From the run's low downwards first (10 then 9 under a J–K run), then
+    // from its high upwards.
+    const below = added.filter((r) => r < low0).sort((a, b) => b - a);
+    const above = added.filter((r) => r >= low0).sort((a, b) => a - b);
+    let low = low0;
+    let high = high0;
+    for (const at of [...below, ...above]) {
+      const inside = at > low && at < high;
+      if (inside) continue;
+      if (at === low - 1) low = at;
+      else if (at === high + 1) high = at;
+      else return "A run only grows at either end.";
+    }
+    if (wilds >= naturals) {
+      return `A lay needs more natural cards than wilds (${naturals} natural${naturals === 1 ? "" : "s"}, ${wilds} wilds).`;
     }
     return null;
   }
@@ -287,8 +321,8 @@ export function validateAddToMeld(
   if (combined.length > rules.maxMeldSize) {
     return `A lay cannot grow beyond ${rules.maxMeldSize} cards.`;
   }
-  if (wilds.length > maxWilds(naturals.length)) {
-    return `Too many wild cards for ${naturals.length} naturals (max ${maxWilds(naturals.length)}).`;
+  if (wilds.length >= naturals.length) {
+    return `A lay needs more natural cards than wilds (${naturals.length} natural${naturals.length === 1 ? "" : "s"}, ${wilds.length} wild${wilds.length === 1 ? "" : "s"}).`;
   }
   return null;
 }

@@ -5,6 +5,7 @@
 // The server treats this as authoritative; the client can run it for optimistic
 // previews. Nothing here performs I/O or reads the clock.
 
+import { takesRunCard } from "./run-slots.ts";
 import {
   buildDeck,
   cardLabel,
@@ -41,7 +42,6 @@ import {
   canastaTarget,
   isCanasta,
   isRunShape,
-  runBounds,
   runRankIndex,
   RUN_RANKS,
   runSpan,
@@ -75,6 +75,11 @@ export interface NewGameOptions {
   seed?: number;
   /** Test hook: pre-shuffled deck, top = last element. */
   deck?: Card[];
+  /**
+   * Test hook: card ids or ranks ("K♠", "JOKER") to drop into the first
+   * seat's hand after dealing. Only aimable from the client in dev mode.
+   */
+  hands?: Record<number, string[]>;
 }
 
 export function seatTeamsFrom(teams: number[][], seatCount: number): number[] {
@@ -112,7 +117,52 @@ export function createGame(opts: NewGameOptions): GameState {
     log: [],
   };
   dealRound(game, opts.seed ?? Math.floor(Math.random() * 2 ** 31), opts.deck);
+  if (opts.hands) applyHandOverrides(game, opts.hands);
   return game;
+}
+
+/**
+ * Deal-specific hands for testing: each rank ("K♠") or id ("3D#2") named for a
+ * seat is pulled from wherever it is (a hand, the stock or the pile) and given
+ * to that seat. Unmatched ranks are skipped, so a typo cannot hang the loop.
+ */
+function applyHandOverrides(game: GameState, hands: Record<number, string[]>): void {
+  const slots: Card[][] = [
+    ...game.seats.map((p) => p?.hand ?? []),
+    game.stock,
+    game.discard,
+  ];
+  for (const [rawSeat, specs] of Object.entries(hands)) {
+    const seat = game.seats[Number(rawSeat)];
+    if (!seat) continue;
+    for (const spec of specs) {
+      // Specs arrive as the player sees them ("K♠"); rankSuitKey turns that
+      // into plain letters so the possessive test below can match.
+      const want = rankSuitKey(spec);
+      for (const slot of slots) {
+        const at = slot.findIndex(
+          (c) => want === "JOKER" ? c.rank === "JOKER" : rankSuitKey(c.id.replace(/#.*$|b$/i, "")) === want,
+        );
+        if (at >= 0) {
+          const [card] = slot.splice(at, 1);
+          seat.hand.push(card!);
+          break;
+        }
+      }
+    }
+    seat.hand = sortHand(seat.hand);
+  }
+}
+
+/** A hand spec's plain key: "K♠", "KS" and "K S" all become "KS". */
+function rankSuitKey(text: string): string {
+  const t = text.toUpperCase().replace(/★/g, "JOKER");
+  return t
+    .replace(/♠/g, "S")
+    .replace(/♥/g, "H")
+    .replace(/♦/g, "D")
+    .replace(/♣/g, "C")
+    .replace(/[^A-Z0-9]/g, "");
 }
 
 function dealRound(game: GameState, seed: number, deck?: Card[]): void {
@@ -265,24 +315,10 @@ export function canUseTopCard(game: GameState, seat: number, top: Card): boolean
   if (top.rank === "3") return false;
   const team = game.teams[game.seatTeams[seat] ?? 0]!;
   if (team.melds.some((m) => !isRunShape(m.shape) && m.rank === top.rank)) return true;
-  if (extendsAnyRun(team, top)) return true;
+  if (team.melds.some((m) => takesRunCard(m, top))) return true;
   const player = game.seats[seat];
   if (!player) return false;
   return countRank(player.hand, top.rank) >= game.rules.minNaturals;
-}
-
-/** True if `card` would sit directly below or above one of the team's runs. */
-function extendsAnyRun(team: TeamState, card: Card): boolean {
-  if (isWild(card) || card.rank === "3" || runRankIndex(card.rank) < 0) return false;
-  return team.melds.some((m) => {
-    if (!isRunShape(m.shape)) return false;
-    const bound = runBounds(m.cards);
-    if (!bound) return false;
-    const i = runRankIndex(card.rank);
-    if (i !== runRankIndex(bound.low) - 1 && i !== runRankIndex(bound.high) + 1) return false;
-    const suit = m.startSuit ?? m.cards.find((c) => !isWild(c))?.suit;
-    return card.suit === suit;
-  });
 }
 
 /** Natural cards of `rank` plus the wilds available to pair with them. */
@@ -338,11 +374,38 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
       return drawStock(game, seat);
     case "draw-discard":
       return drawDiscard(game, seat);
-    case "meld":
-      return placeMeld(game, seat, action.meldId, action.rank, action.cardIds, {
-        shape: action.shape,
-        startSuit: action.startSuit,
-      });
+    case "meld": {
+      // One lay or several: the first entry is the action itself, the rest
+      // follow in order. The first refusal ends the action: every lay already
+      // staged goes back off the table, so a list is all or nothing.
+      const lays = [{ meldId: action.meldId, rank: action.rank, cardIds: action.cardIds, shape: action.shape, startSuit: action.startSuit }, ...(action.lays ?? [])];
+      const team = teamOf(game, seat);
+      const before = team.melds.slice();
+      const beforeValue = team.meldValue;
+      const beforeOnBoard = team.onBoard;
+      for (const [i, lay] of lays.entries()) {
+        if (!Array.isArray(lay.cardIds)) {
+          team.melds = before;
+          team.meldValue = beforeValue;
+          team.onBoard = beforeOnBoard;
+          return "That lay has no cards.";
+        }
+        const err = placeMeld(game, seat, lay.meldId, lay.rank, lay.cardIds, {
+          shape: lay.shape,
+          startSuit: lay.startSuit,
+          deferOpening: i < lays.length - 1,
+        });
+        if (err) {
+          team.melds = before;
+          team.meldValue = beforeValue;
+          team.onBoard = beforeOnBoard;
+          return err;
+        }
+        // A lay can end the round (going out); stop there.
+        if (game.phase !== "playing") break;
+      }
+      return null;
+    }
     case "discard":
       return doDiscard(game, seat, action.cardId);
     case "go-out":
@@ -418,7 +481,7 @@ function placeMeld(
   meldId: string | null,
   rank: Rank,
   cardIds: string[],
-  form: { shape?: MeldShape; startSuit?: Suit } = {},
+  form: { shape?: MeldShape; startSuit?: Suit; deferOpening?: boolean } = {},
 ): string | null {
   if (game.stage !== "mustMeldOrDiscard") return "Draw a card first.";
   if (cardIds.length === 0) return "Select at least one card.";
@@ -468,16 +531,20 @@ function placeMeld(
   } else {
     if (!existingMeld) return "That lay is not on your team's table.";
     if (existingMeld.locked) return "That canasta is closed.";
-    if (!isRunShape(existingMeld.shape) && existingMeld.rank !== rank) return `That meld is ${existingMeld.rank}s.`;
+    if (!isRunShape(existingMeld.shape) && existingMeld.rank !== rank) return `That lay is ${existingMeld.rank}s.`;
     const addErr = validateAddToMeld(game.rules, existingMeld, cards);
     if (addErr) return addErr;
   }
 
   // Every check below inspects the table as it would be *after* this move, so
-  // stage the cards first and roll everything back on refusal.
+  // stage the cards first and roll everything back on refusal. A refusal must
+  // leave the table exactly as it found it: a new lay off, an added-to lay
+  // back to its old cards, and the opening total untouched.
   const previousMeldValue = team.meldValue;
   const previousOnBoard = team.onBoard;
   const previousCards = existingMeld ? existingMeld.cards : null;
+  const previousCanasta = existingMeld ? existingMeld.canasta : false;
+  const previousLocked = existingMeld ? existingMeld.locked : false;
   if (meldId === null) {
     const startSuit = shape === "run" ? (form.startSuit ?? (cards.find((c) => !isWild(c))!.suit as Suit)) : undefined;
     const staged = {
@@ -504,22 +571,56 @@ function placeMeld(
     if (meldId === null) team.melds.pop();
     else if (existingMeld) {
       existingMeld.cards = previousCards!;
-      existingMeld.canasta = isCanasta(game.rules, existingMeld);
+      existingMeld.canasta = previousCanasta;
+      existingMeld.locked = previousLocked;
     }
     team.meldValue = previousMeldValue;
+    team.onBoard = previousOnBoard;
     return "";
   };
 
   // Before the team is on the board, everything it has laid down so far must
   // add up to its threshold. Checked once the whole meld is staged so several
   // melds can be laid in the same turn to reach it.
-  if (!team.onBoard && team.meldValue < boardThreshold(game.rules, team.score)) {
+  // Held back while more lays follow in the same action, so a team can open
+  // with several lays at once; the action's last lay checks the total.
+  if (!team.onBoard && !form.deferOpening && team.meldValue < boardThreshold(game.rules, team.score)) {
     const total = team.meldValue;
     rollback();
-    return `Your team needs ${boardThreshold(game.rules, team.score)} points on the table to get on the board (that would be ${total}). Try melding more cards this turn.`;
+    return `Your team needs ${boardThreshold(game.rules, team.score)} points on the table to get on the board (that would be ${total}). Lay more cards this turn, or put several lays out at once.`;
   }
 
   if (team.meldValue >= boardThreshold(game.rules, team.score)) team.onBoard = true;
+
+  // Laying the last card goes out — but only if the team has (or this lay
+  // just made) a canasta; otherwise there would be nothing to discard, and the
+  // player would be left holding no cards at all. The canasta test comes
+  // before the hand is touched; the rest of the go-out runs against a hand
+  // that already holds the reduction, and a refusal puts everything back.
+  if (player.hand.length === cards.length && cards.every((c) => player.hand.some((h) => h.id === c.id))) {
+    if (!team.melds.some((m) => m.canasta)) {
+      rollback();
+      return "Your team needs at least one canasta of 7 cards to go out.";
+    }
+    const kept = player.hand.slice();
+    const keptThisTurn = game.meldedThisTurn;
+    const keptAction = game.lastAction;
+    for (const c of cards) player.hand = player.hand.filter((h) => h.id !== c.id);
+    game.meldedThisTurn = true;
+    const outErr = goOut(game, seat);
+    if (outErr !== null) {
+      player.hand = kept;
+      game.meldedThisTurn = keptThisTurn;
+      game.lastAction = keptAction;
+      rollback();
+      return outErr;
+    }
+    game.lastAction =
+      shape === "run"
+        ? `Seat ${seat + 1} laid ${cards.length} card${cards.length === 1 ? "" : "s"} as a run.`
+        : `Seat ${seat + 1} laid ${cards.length} card${cards.length === 1 ? "" : "s"} as ${rank}s.`;
+    return null;
+  }
 
   for (const c of cards) {
     player.hand = player.hand.filter((h) => h.id !== c.id);
@@ -529,28 +630,6 @@ function placeMeld(
     shape === "run"
       ? `Seat ${seat + 1} laid ${cards.length} card${cards.length === 1 ? "" : "s"} as a run.`
       : `Seat ${seat + 1} laid ${cards.length} card${cards.length === 1 ? "" : "s"} as ${rank}s.`;
-
-  // Laying the last card goes out — but only if the team has (or this meld
-  // just made) a canasta; otherwise there would be nothing to discard, and the
-  // player would have to be left stuck holding no cards at all. Undo the whole
-  // meld and let the player discard instead.
-  if (player.hand.length === 0) {
-    const hasCanasta = team.melds.some((m) => m.canasta);
-    if (!hasCanasta) {
-      rollback();
-      for (const c of cards) player.hand.push(c);
-      team.onBoard = previousOnBoard;
-      player.hand = sortHand(player.hand);
-      return "Your team needs at least one canasta of 7 cards to go out.";
-    }
-    const outErr = goOut(game, seat);
-    if (outErr !== null) {
-      rollback();
-      for (const c of cards) player.hand.push(c);
-      player.hand = sortHand(player.hand);
-      return outErr;
-    }
-  }
   return null;
 }
 
@@ -780,16 +859,11 @@ export function bestMove(
   }
   if (canMeldNow) {
     candidates.push(...runCandidates(game, naturals, wildPool));
-    // Runs already on the table grow a card at either end.
+    // Runs already on the table grow at either end or into a wild's hole.
     for (const meld of team.melds) {
       if (!isRunShape(meld.shape) || meld.locked || meld.canasta) continue;
-      const bounds = runBounds(meld.cards);
-      if (!bounds) continue;
-      const suit = meld.startSuit ?? meld.cards.find((c) => !isWild(c))?.suit;
-      const below = RUN_RANKS[runRankIndex(bounds.low) - 1];
-      const above = RUN_RANKS[runRankIndex(bounds.high) + 1];
       for (const card of naturals) {
-        if (card.suit !== suit || (card.rank !== below && card.rank !== above)) continue;
+        if (!takesRunCard(meld, card)) continue;
         candidates.push({ rank: meld.rank, meldId: meld.id, cards: [card], score: cardValue(card) });
       }
     }
@@ -1041,7 +1115,7 @@ function takeWild(
   if (meld.locked || meld.canasta) {
     return run
       ? "That run is a canasta — its wild cannot be taken."
-      : `That ${meld.rank} meld is a canasta — its wilds cannot be taken.`;
+      : `That ${meld.rank} lay is a canasta — its wilds cannot be taken.`;
   }
   const wild = meld.cards.find((c) => c.id === wildId);
   if (!wild) return "That card is not in the lay.";
@@ -1064,7 +1138,7 @@ function takeWild(
   if (card.rank !== owed) {
     return run
       ? `That wild fills the ${owed}; you need a ${owed}.`
-      : `That meld is ${meld.rank}s; you need a ${meld.rank}.`;
+      : `That lay is ${meld.rank}s; you need a ${meld.rank}.`;
   }
 
   // You must still be able to discard afterwards.
@@ -1110,6 +1184,8 @@ function goOut(game: GameState, seat: number): string | null {
   if (!team.melds.some((m) => m.canasta)) {
     return "Your team needs at least one canasta of 7 cards to go out.";
   }
+  // The hand is empty by the time this is called: either the last card was
+  // just discarded, or the lay that took it off the hand has been staged.
   if (player.hand.length > 0) return "You can only go out on your last card.";
   endRound(game, seat);
   return null;

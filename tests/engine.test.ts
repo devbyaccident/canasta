@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildDeck, cardValue, isRedThree, isWild } from "../src/shared/cards.ts";
 import type { Card, Rank } from "../src/shared/types.ts";
 import { DEFAULT_RULES, MAX_LOG, applyAction, bestMove, createGame, gameFromView, hasLegalMeld, startNextRound, wildSwaps } from "../src/shared/rules/engine.ts";
-import { buildGameView, handSize } from "../src/shared/view.ts";
+import { buildGameView, handSize, runLabel } from "../src/shared/view.ts";
 import { normalizeRules } from "../src/shared/rules/rules.ts";
 import { boardThreshold, defaultRules, maxWilds } from "../src/shared/rules/validate.ts";
 import { canastaBonuses, meldPoints, scoreRound } from "../src/shared/rules/score.ts";
@@ -295,6 +295,55 @@ test("cards laid before opening are removed when the opening falls short", () =>
   // The rejected meld must not linger on the table.
   assert.equal(game.teams[0]!.melds.length, 0);
   assert.equal(game.seats[0]!.hand.length, 7);
+});
+
+test("laying your whole hand below 60 is refused and leaves the table empty", () => {
+  // Three 10s are 30, well short of 60. The lay empties the hand, so the
+  // go-out path runs — it must not leave the lay on the table or open the team.
+  const game = meldTurn([card("10♠"), card("10♥"), card("10♦")]);
+  const r = act(game, 0, { type: "meld", meldId: null, rank: "10", cardIds: ["10S#1", "10H", "10D"] });
+  assert.equal(r.ok, false);
+  const after = r.state ?? game;
+  assert.equal(after.teams[0]!.melds.length, 0);
+  assert.equal(after.teams[0]!.meldValue, 0);
+  assert.equal(after.teams[0]!.onBoard, false);
+  assert.equal(after.seats[0]!.hand.length, 3);
+});
+
+test("laying your whole hand with no canasta is refused, and an add leaves the lay as it was", () => {
+  const game = meldTurn([card("A♠"), card("A♥"), card("A♦"), card("9♠"), card("9♥"), card("9♦"), card("9♣")]);
+  let r = act(game, 0, { type: "meld", meldId: null, rank: "A", cardIds: ["AS#1", "AH", "AD"] });
+  assert.equal(r.ok, true, r.error);
+  r = act(r.state!, 0, { type: "meld", meldId: null, rank: "9", cardIds: ["9S#1", "9H", "9D"] });
+  assert.equal(r.ok, true, r.error);
+  const meldId = r.state!.teams[0]!.melds[1]!.id;
+  const value = r.state!.teams[0]!.meldValue;
+  // Adding the last card would go out with no canasta: refused, and the 9s
+  // must not keep the fourth one.
+  const out = act(r.state!, 0, { type: "meld", meldId, rank: "9", cardIds: ["9C#1"] });
+  assert.equal(out.ok, false);
+  assert.match(String(out.error), /canasta/i);
+  const after = out.state ?? r.state!;
+  assert.equal(after.teams[0]!.melds[1]!.cards.length, 3);
+  assert.equal(after.teams[0]!.meldValue, value);
+  assert.equal(after.seats[0]!.hand.length, 1);
+});
+
+test("a multi-lay list is all or nothing", () => {
+  const game = meldTurn([card("10♠"), card("10♥"), card("10♦"), card("K♠"), card("Q♠"), card("9♣"), card("K♣")]);
+  // The tens are fine, the K-Q "run" is not (two cards, and no J between).
+  const r = act(game, 0, {
+    type: "meld",
+    meldId: null,
+    rank: "10",
+    cardIds: ["10S#1", "10H", "10D"],
+    lays: [{ meldId: null, rank: "K", cardIds: ["KS#1", "QS#1"], shape: "run", startSuit: "S" }],
+  } as any);
+  assert.equal(r.ok, false);
+  const after = r.state ?? game;
+  assert.equal(after.teams[0]!.melds.length, 0);
+  assert.equal(after.teams[0]!.meldValue, 0);
+  assert.equal(after.seats[0]!.hand.length, 7);
 });
 
 test("opening is judged on the team's total after the whole turn's melds", () => {
@@ -999,26 +1048,127 @@ test("a run needs three naturals and never starts on a three", () => {
   assert.equal(low.ok, true, low.error);
 });
 
-test("a wild fills a gap inside a run, never an end", () => {
+test("a wild fills a gap inside a run, or either end", () => {
+  // Inside: 9-10-J-Q with the 10 wild.
   const game = runTurn([card("9♦"), card("J♦"), card("Q♦"), card("2♠"), card("5♣")]);
   give(game, 0, [card("9♦"), card("J♦"), card("Q♦"), card("2♠"), card("5♣")]);
   const inMiddle = act(game, 0, runAction([card("9♦"), card("J♦"), card("Q♦"), card("2♠")], "D", "9", game.seats[0]!.hand));
   assert.equal(inMiddle.ok, true, inMiddle.error);
   assert.deepEqual(inMiddle.state!.teams[0]!.melds[0]!.cards.map((c) => c.rank), ["9", "2", "J", "Q"]);
 
-  // A hole is legal (9-10-J-Q-K with the 10 missing) ...
+  // Above the top: 9-10-J-Q-K with the 10 wild is still a reading, so it is
+  // legal; the wild lands in the interior gap first.
   const holed = runTurn([card("9♦"), card("J♦"), card("Q♦"), card("K♦"), card("2♠"), card("5♣")]);
   give(holed, 0, [card("9♦"), card("J♦"), card("Q♦"), card("K♦"), card("2♠"), card("5♣")]);
   const holedRes = act(holed, 0, runAction([card("9♦"), card("J♦"), card("Q♦"), card("K♦"), card("2♠")], "D", "9", holed.seats[0]!.hand));
   assert.equal(holedRes.ok, true, holedRes.error);
   assert.deepEqual(holedRes.state!.teams[0]!.melds[0]!.cards.map((c) => c.rank), ["9", "2", "J", "Q", "K"]);
+});
 
-  // ... but a wild above the highest card is an extension, not a hole.
-  const atEnd = runTurn([card("9♦"), card("10♦"), card("J♦"), card("Q♦"), card("2♠"), card("5♣")]);
-  give(atEnd, 0, [card("9♦"), card("10♦"), card("J♦"), card("Q♦"), card("2♠"), card("5♣")]);
-  const behind = act(atEnd, 0, runAction([card("9♦"), card("10♦"), card("J♦"), card("Q♦"), card("2♠")], "D", "9", atEnd.seats[0]!.hand));
-  assert.equal(behind.ok, false);
-  assert.match(String(behind.error), /wild|gap|sequence|unbroken/i);
+test("two naturals and a wild make a run, however the wild is read", () => {
+  // King + joker + jack in spades: Q-K above the jack, or J-Q below the king.
+  const hand = [card("K♠"), card("J♠"), card("JOKER"), card("4♣")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const res = act(game, 0, runAction([card("K♠"), card("J♠"), card("JOKER")], "S", "J", hand));
+  assert.equal(res.ok, true, res.error);
+  const meld = res.state!.teams[0]!.melds[0]!;
+  assert.equal(meld.shape, "run");
+  assert.deepEqual(meld.cards.map((c) => c.rank), ["J", "JOKER", "K"]);
+  assert.equal(runLabel(meld.cards), "J–K ♠");
+
+  // The same cards the other way round in the hand behave the same.
+  const shuffled = runTurn([card("JOKER"), card("J♠"), card("K♠"), card("4♣")]);
+  give(shuffled, 0, [card("JOKER"), card("J♠"), card("K♠"), card("4♣")]);
+  assert.equal(act(shuffled, 0, runAction([card("J♠"), card("K♠"), card("JOKER")], "S", "J", shuffled.seats[0]!.hand)).ok, true);
+
+  // A wild can also extend past the king's side: Q + K + wild reads Q-K above.
+  const above = runTurn([card("Q♠"), card("K♠"), card("JOKER"), card("4♣")]);
+  give(above, 0, [card("Q♠"), card("K♠"), card("JOKER"), card("4♣")]);
+  const past = act(above, 0, runAction([card("Q♠"), card("K♠"), card("JOKER")], "S", "Q", above.seats[0]!.hand));
+  assert.equal(past.ok, true, past.error);
+  assert.equal(runLabel(past.state!.teams[0]!.melds[0]!.cards), "Q–K ♠");
+
+  // But a lay never holds as many wilds as naturals: 1 natural + 2 wilds, or
+  // 2 + 2, is refused by the same rule sets use.
+  const one = runTurn([card("J♠"), card("JOKER"), card("2♣"), card("4♣")]);
+  give(one, 0, [card("J♠"), card("JOKER"), card("2♣"), card("4♣")]);
+  const refused = act(one, 0, runAction([card("J♠"), card("JOKER"), card("2♣")], "S", "J", one.seats[0]!.hand));
+  assert.equal(refused.ok, false);
+  assert.match(String(refused.error), /more natural cards than wilds/i);
+
+  const four = runTurn([card("J♠"), card("Q♠"), card("JOKER"), card("2♣"), card("4♣")]);
+  give(four, 0, [card("J♠"), card("Q♠"), card("JOKER"), card("2♣"), card("4♣")]);
+  const threeTwo = act(four, 0, runAction([card("J♠"), card("Q♠"), card("JOKER"), card("2♣")], "S", "J", four.seats[0]!.hand));
+  assert.equal(threeTwo.ok, false);
+  assert.match(String(threeTwo.error), /more natural cards than wilds/i);
+
+  // 3 naturals + 2 wilds is fine, with the wilds below and above.
+  const wide = runTurn([card("J♠"), card("Q♠"), card("K♠"), card("JOKER"), card("2♣"), card("4♣")]);
+  give(wide, 0, [card("J♠"), card("Q♠"), card("K♠"), card("JOKER"), card("2♣"), card("4♣")]);
+  const ok = act(wide, 0, runAction([card("J♠"), card("Q♠"), card("K♠"), card("JOKER"), card("2♣")], "S", "J", wide.seats[0]!.hand));
+  assert.equal(ok.ok, true, ok.error);
+  assert.deepEqual(ok.state!.teams[0]!.melds[0]!.cards.map((c) => c.rank), ["JOKER", "2", "J", "Q", "K"]);
+});
+
+test("a wild at the end of a run can be taken for the card it fills", () => {
+  const hand = [card("K♠"), card("J♠"), card("JOKER"), card("Q♠"), card("4♣")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const placed = act(game, 0, runAction([card("K♠"), card("J♠"), card("JOKER")], "S", "J", hand));
+  assert.equal(placed.ok, true, placed.error);
+  const meldId = placed.state!.teams[0]!.melds[0]!.id;
+  const wildId = placed.state!.teams[0]!.melds[0]!.cards.find((c) => c.rank === "JOKER")!.id;
+  // Q♠ is the card the joker stands for.
+  const swapped = act(placed.state!, 0, { type: "take-wild", meldId, wildId, cardId: card("Q♠").id });
+  assert.equal(swapped.ok, true, swapped.error);
+  assert.deepEqual(swapped.state!.teams[0]!.melds[0]!.cards.map((c) => c.rank), ["J", "Q", "K"]);
+});
+
+test("a natural fills the hole a wild left inside a run", () => {
+  const hand = [card("K♠"), card("J♠"), card("JOKER"), card("Q♠"), card("10♠")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const placed = act(game, 0, runAction([card("K♠"), card("J♠"), card("JOKER")], "S", "J", hand));
+  assert.equal(placed.ok, true, placed.error);
+  const meldId = placed.state!.teams[0]!.melds[0]!.id;
+  // The joker stands between J and K, so the run is J–K and still wants its Q.
+  const filled = act(placed.state!, 0, { type: "meld", meldId, rank: "J", cardIds: [card("Q♠").id] });
+  assert.equal(filled.ok, true, filled.error);
+  assert.deepEqual(filled.state!.teams[0]!.melds[0]!.cards.map((c) => c.rank), ["JOKER", "J", "Q", "K"]);
+  // A rank that skips a square is still refused.
+  const jump = act(filled.state!, 0, { type: "meld", meldId, rank: "J", cardIds: [card("10♠").id] });
+  assert.equal(jump.ok, false);
+  assert.match(String(jump.error), /end/i);
+});
+
+test("a run takes cards at both ends in one go", () => {
+  const hand = [card("J♠"), card("Q♠"), card("K♠"), card("10♠"), card("3♣"), card("4♣")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const placed = act(game, 0, runAction([card("J♠"), card("Q♠"), card("K♠")], "S", "J", hand));
+  assert.equal(placed.ok, true, placed.error);
+  const meldId = placed.state!.teams[0]!.melds[0]!.id;
+  // There is no ace in a run, so A♠ cannot go above the king.
+  const both = act(placed.state!, 0, { type: "meld", meldId, rank: "J", cardIds: [card("10♠").id, card("A♠").id] });
+  assert.equal(both.ok, false);
+  // A two-card addition at one end (9 and 10) goes on together, in order; a
+  // rank that skips a square does not.
+  const twoBelow = runTurn([card("J♥"), card("Q♥"), card("K♥"), card("10♥"), card("9♥"), card("4♣"), card("5♣")]);
+  give(twoBelow, 0, [card("J♥"), card("Q♥"), card("K♥"), card("10♥"), card("9♥"), card("4♣"), card("5♣")]);
+  const open = act(twoBelow, 0, runAction([card("J♥"), card("Q♥"), card("K♥")], "H", "J", twoBelow.seats[0]!.hand));
+  assert.equal(open.ok, true, open.error);
+  const openId = open.state!.teams[0]!.melds[0]!.id;
+  const pair = act(open.state!, 0, { type: "meld", meldId: openId, rank: "J", cardIds: [card("9♥").id, card("10♥").id] });
+  assert.equal(pair.ok, true, pair.error);
+  assert.deepEqual(pair.state!.teams[0]!.melds[0]!.cards.map((c) => c.rank).sort(), ["10", "9", "J", "Q", "K"].sort());
+  assert.equal(runLabel(pair.state!.teams[0]!.melds[0]!.cards), "9–K ♥");
+  // A 9 alone cannot jump the run's 10.
+  const open2 = act(twoBelow, 0, runAction([card("J♥"), card("Q♥"), card("K♥")], "H", "J", twoBelow.seats[0]!.hand));
+  assert.equal(open2.ok, true, open2.error);
+  const skip = act(open2.state!, 0, { type: "meld", meldId: open2.state!.teams[0]!.melds[0]!.id, rank: "J", cardIds: [card("9♥").id] });
+  assert.equal(skip.ok, false);
+  assert.match(String(skip.error), /end/i);
 });
 
 test("a run grows one card at either end, and only there", () => {
@@ -1042,7 +1192,7 @@ test("a run grows one card at either end, and only there", () => {
   assert.match(String(inside.error), /end/i);
 });
 
-test("a run grows with a card of its suit only, and no wild at the end", () => {
+test("a run grows with a card of its suit only, and a wild only into a gap", () => {
   const game = runTurn([card("5♥"), card("6♥"), card("7♥"), card("8♠"), card("9♣")]);
   give(game, 0, [card("5♥"), card("6♥"), card("7♥"), card("8♠"), card("9♣")]);
   const placed = act(game, 0, runAction([card("5♥"), card("6♥"), card("7♥")], "H", "5"));
@@ -1380,4 +1530,59 @@ test("hidden names use seat labels at the table but not in the lobby", () => {
   assert.equal(other.lastAction, `${label} drew from the stock.`);
   assert.ok(other.log.some((e) => e.text === `${label} drew from the stock.`));
   assert.ok(mine.log.some((e) => e.text === "A drew from the stock."));
+});
+
+test("several lays in one action can open the team's table", () => {
+  // Three 10s are 30 points and K-Q-J is 15: neither opens the 60-point
+  // table alone (the first alone is refused), but a set plus a long run does.
+  const hand = [
+    card("10♥"), card("10♦"), card("10♣"), card("9♣"),
+    card("8♠"), card("9♠"), card("10♠"), card("J♠"), card("Q♠"), card("K♠"), card("4♦"),
+  ];
+  const game = meldTurn(hand);
+  give(game, 0, hand);
+  game.stage = "mustMeldOrDiscard";
+  const three = [card("10♥"), card("10♦"), card("10♣")];
+  const run = [card("8♠"), card("9♠"), card("10♠"), card("J♠"), card("Q♠"), card("K♠")];
+  // The first lay alone is short of the opening total.
+  const alone = act(game, 0, { type: "meld", meldId: null, rank: "10", cardIds: three.map((c) => c.id) });
+  assert.equal(alone.ok, false);
+  assert.match(String(alone.error), /60 points/);
+
+  // Both together (30 + 50) open the table in one action.
+  const both = act(game, 0, {
+    type: "meld",
+    meldId: null,
+    rank: "10",
+    cardIds: three.map((c) => c.id),
+    lays: [{ meldId: null, rank: "8", cardIds: run.map((c) => c.id), shape: "run", startSuit: "S" }],
+  });
+  assert.equal(both.ok, true, both.error);
+  const melds = both.state!.teams[0]!.melds;
+  assert.equal(melds.length, 2);
+  assert.equal(melds[0]!.shape, "set");
+  assert.equal(melds[1]!.shape, "run");
+  assert.equal(both.state!.teams[0]!.onBoard, true);
+  assert.equal(both.state!.seats[0]!.hand.length, hand.length - 9);
+});
+
+test("a refused lay in a list drops the whole action", () => {
+  const hand = [card("10♠"), card("10♥"), card("10♦"), card("A♠"), card("K♠"), card("4♦")];
+  const game = meldTurn(hand);
+  give(game, 0, hand);
+  game.teams[0]!.onBoard = true;
+  const before = structuredClone(game);
+  const res = act(game, 0, {
+    type: "meld",
+    meldId: null,
+    rank: "10",
+    cardIds: [card("10♠").id, card("10♥").id, card("10♦").id],
+    // A second "lay" of A♠ + K♠ is not a set or a run.
+    lays: [{ meldId: null, rank: "A", cardIds: [card("A♠").id, card("K♠").id] }],
+  });
+  assert.equal(res.ok, false);
+  // applyAction is pure, so the input is untouched; the point is that the
+  // first, valid lay did not survive on the returned state (there is none).
+  assert.deepEqual(game.teams[0]!.melds, before.teams[0]!.melds);
+  assert.equal(game.seats[0]!.hand.length, 6);
 });

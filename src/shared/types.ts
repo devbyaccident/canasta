@@ -194,7 +194,19 @@ export type ClientAction =
    * Lay cards as a new meld or add to one. `shape` picks a run instead of a
    * set (`startSuit` is the run's suit); both default to a set.
    */
-  | { type: "meld"; meldId: string | null; rank: Rank; cardIds: string[]; shape?: MeldShape; startSuit?: Suit }
+  | {
+    type: "meld";
+    meldId: string | null;
+    rank: Rank;
+    cardIds: string[];
+    shape?: MeldShape;
+    startSuit?: Suit;
+    /**
+     * More lays to make in the same action, after this one. Used to open with
+     * several lays at once; the whole list is applied or nothing is.
+     */
+    lays?: Array<{ meldId: string | null; rank: Rank; cardIds: string[]; shape?: MeldShape; startSuit?: Suit }>;
+  }
   | { type: "discard"; cardId: string }
   | { type: "go-out" }
   /**

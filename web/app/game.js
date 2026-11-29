@@ -3,6 +3,8 @@ import { onState, socket } from "./session.js";
 import { cardEl, cardBack, rankText, describe, sortHand, seatName, runLabel, RUN_RANK_ORDER } from "./cards.js";
 import { enablePush, registerServiceWorker } from "./push.js";
 import { applyAction, bestMove, gameFromView, hasLegalMeld } from "../shared/rules/engine.js";
+import { takesRunCard } from "../shared/rules/run-slots.js";
+import { boardThreshold } from "../shared/rules/validate.js";
 import { installDrag, installDragStyles } from "./drag.js";
 import { loadPrefs } from "./rules.js";
 
@@ -21,6 +23,11 @@ const state = {
   targetMeldId: null,
   /** "set" or "run" while the new-lay editor is open. */
   newShape: "set",
+  /**
+   * Lays confirmed but not sent yet, so a team can open with several. Each is
+   * `{ rank, cardIds, shape?, startSuit? }`; they go out in one action.
+   */
+  draft: [],
   /** Card ids in the player's own preferred order; unknown cards sort in. */
   order: [],
 };
@@ -316,11 +323,9 @@ function render() {
       }
       openBestMove(start, seat, plan, discard);
     });
+    // Lays go on the table by tapping them; this button is only for new lays.
     const newMeld = button("Lay cards", true);
     newMeld.addEventListener("click", () => beginMeld(null));
-    const add = button(runToExtend() ? "Add to run" : "Add to a lay");
-    add.disabled = selectedNaturals().length === 0;
-    add.addEventListener("click", () => beginAddTo());
     const discard = button("Discard");
     discard.id = "discard-sel";
     discard.disabled = state.selected.size !== 1 || !canDiscard();
@@ -329,7 +334,7 @@ function render() {
       send({ type: "discard", cardId: id });
       state.selected.clear();
     });
-    controls.append(newMeld, add, discard);
+    controls.append(newMeld, discard);
     if (loadPrefs().bestMove) controls.prepend(best);
     if (state.mode === "new-meld") {
       const head = document.createElement("div");
@@ -361,29 +366,41 @@ function render() {
         }
         head.append(shapes);
       }
-      const go = button("Lay cards", true);
+      const go = button(state.draft.length ? `Lay all ${state.draft.length + 1}` : "Lay cards", true);
       go.disabled = shape === "run" ? !runShapeSuit() : !guessedRank();
       go.addEventListener("click", confirmMeld);
+      const more = button("Add another lay");
+      more.disabled = !guessedRank();
+      more.addEventListener("click", addAnotherLay);
       const cancel = button("Cancel");
       cancel.addEventListener("click", () => {
-        state.mode = "idle";
-        state.selected.clear();
+        clearDraft();
         render();
       });
-      head.append(go, cancel);
+      head.append(go, more, cancel);
       controls.append(head);
     } else if (state.mode === "add-to") {
+      // The lay was tapped on the table; the cards tapped since go onto it.
       const head = document.createElement("div");
       head.className = "meld-editor";
       const meld = findMeld(state.targetMeldId);
-      const what = !meld ? "a lay" : meld.shape === "run" ? `the run ${meld.runLabel ?? ""}` : `${rankText(meld.rank)}s`;
-      head.innerHTML = `<span>Adding to ${what}</span>`;
+      const what = !meld
+        ? "a lay"
+        : meld.shape === "run"
+          ? `the run ${meld.runLabel ?? runLabel(meld.cards)}`
+          : `${rankText(meld.rank)}s`;
+      const label = document.createElement("span");
+      label.textContent = state.selected.size
+        ? `${selectedValue()} points onto ${what}`
+        : `Tap the cards to add to ${what}`;
+      head.append(label);
       const go = button("Add cards", true);
       go.disabled = state.selected.size === 0;
       go.addEventListener("click", confirmAdd);
       const cancel = button("Cancel");
       cancel.addEventListener("click", () => {
         state.mode = "idle";
+        state.targetMeldId = null;
         state.selected.clear();
         render();
       });
@@ -392,13 +409,19 @@ function render() {
     } else {
       const hint = document.createElement("p");
       hint.className = "hint";
-      hint.textContent = canDiscard() && g.mustMeldAfterDraw
-        ? "Nothing to lay in this hand — discard one card."
-        : !canDiscard() && g.mustMeldAfterDraw
-          ? "You drew from the stock: lay cards (or add to a lay) before discarding."
-          : "Lay cards if you like, then discard one card.";
+      if (state.selected.size > 0) {
+        hint.textContent = "Tap a lay on the table to add these cards to it, or lay them as new cards with Lay cards.";
+      } else if (canDiscard() && g.mustMeldAfterDraw) {
+        hint.textContent = "Nothing to lay in this hand — discard one card.";
+      } else if (!canDiscard() && g.mustMeldAfterDraw) {
+        hint.textContent = "You drew from the stock: lay cards before discarding.";
+      } else {
+        hint.textContent = "Tap a lay on the table to add to it, or Lay cards. Then discard.";
+      }
       controls.append(hint);
     }
+    // The draft: one tile per lay, with the running opening total.
+    if (state.draft.length > 0) controls.append(draftPanel());
   } else {
     const p = document.createElement("p");
     p.className = "hint";
@@ -551,18 +574,20 @@ function renderMelds(g, mySeat) {
         cards.append(el);
       }
       box.append(top, cards);
-      if (mine && myTurnNow) {
+      if (mine && myTurnNow && !meld.locked) {
         box.classList.add("addable");
         box.addEventListener("click", () => {
+          // Tapping a lay picks it; cards tapped in the hand go onto it and the
+          // editor's button sends them. Tapping the same lay again lets go.
+          if (state.mode === "add-to" && state.targetMeldId === meld.id) {
+            state.mode = "idle";
+            state.targetMeldId = null;
+            render();
+            return;
+          }
           state.targetMeldId = meld.id;
           state.mode = "add-to";
-          state.selected.clear();
           render();
-          toast(
-            isRun
-              ? `Tap cards that sit at either end of ${meld.runLabel ?? "this run"}, then "Add cards".`
-              : `Tap the ${rankText(meld.rank)}s in your hand, then "Add cards".`,
-          );
         });
       }
       row.append(box);
@@ -586,27 +611,24 @@ function meldSummary(g, teamIndex) {
 
 /**
  * The hand card that could take this wild: a same-rank natural for a set, a
- * card of the rank the wild fills for a run.
+ * card of the rank the wild fills for a run. A run's wild may sit at either
+ * end (K-Joker-J), so its card is the first rank the run is missing between
+ * its lowest and highest.
  */
 function swapFor(meld, wild) {
   const hand = me()?.hand ?? [];
   if (meld.shape !== "run") return hand.find((h) => h.rank === meld.rank && h.rank !== "2" && h.rank !== "JOKER") ?? null;
-  const ordered = meld.cards;
-  const at = ordered.findIndex((c) => c.id === wild.id);
-  const before = [...ordered.slice(0, at)].reverse().find((c) => c.rank !== "2" && c.rank !== "JOKER");
-  const after = ordered.slice(at + 1).find((c) => c.rank !== "2" && c.rank !== "JOKER");
-  if (!before || !after) return null;
-  const rank = RUN_RANK_ORDER[runIndex(before.rank) + 1];
-  if (rank !== RUN_RANK_ORDER[runIndex(after.rank) - 1]) return null;
-  return hand.find((h) => h.rank === rank && h.suit === (meld.startSuit ?? after.suit)) ?? null;
-}
-
-/** The run on the table the current selection would extend, if any. */
-function runToExtend() {
-  const g = game();
-  const my = me();
-  if (!g || !my) return null;
-  return (g.melds[g.seatTeams[my.seat]] ?? []).find((m) => m.shape === "run" && canExtendRun(m)) ?? null;
+  const naturals = meld.cards.filter((c) => c.rank !== "2" && c.rank !== "JOKER");
+  if (naturals.length === 0) return null;
+  const suit = meld.startSuit ?? naturals[0].suit;
+  const held = new Set(naturals.map((c) => c.rank));
+  const low = Math.min(...naturals.map((c) => runIndex(c.rank)));
+  const high = Math.max(...naturals.map((c) => runIndex(c.rank)));
+  for (let i = low; i <= high; i++) {
+    const rank = RUN_RANK_ORDER[i];
+    if (!held.has(rank)) return hand.find((h) => h.rank === rank && h.suit === suit) ?? null;
+  }
+  return null;
 }
 
 /** A meld card: the full face at ~30 px so rank and suit stay readable. */
@@ -788,16 +810,13 @@ installDrag($("#hand"), {
       // run). The server decides legality; the checks here only catch a clear
       // mismatch so the player gets a plain-English reason.
       selectors: ["#melds .meld.addable"],
-      accepts: (card) => card.rank !== "2" && card.rank !== "JOKER" && card.rank !== "3",
+      accepts: (card) => card.rank !== "3",
       onDrop: (card, el) => {
-        const meld = game()?.melds.flat().find((m) => m.id === el.dataset.meldId);
+        const meld = findMeld(el.dataset.meldId);
         if (!meld) return;
-        if (meld.shape === "run" && !canExtendRunWith(meld, card)) {
-          toast(`That card does not sit at either end of ${meld.runLabel ?? "the run"}.`);
-          return;
-        }
-        if (meld.shape !== "run" && card.rank !== meld.rank) {
-          toast(`That meld is ${rankText(meld.rank)}s.`);
+        // `fitsLay` already asks `takesRunCard` about a run's squares.
+        if (!fitsLay(meld, card)) {
+          toast(fitsLayError(meld, card));
           return;
         }
         send({ type: "meld", meldId: meld.id, rank: meld.rank, cardIds: [card.id] });
@@ -852,8 +871,11 @@ function renderHand(g, mySeat) {
       selected,
       onClick: () => {
         if (!myTurn) return;
-        if (state.selected.has(card.id)) state.selected.delete(card.id);
-        else state.selected.add(card.id);
+        if (state.selected.has(card.id)) {
+          state.selected.delete(card.id);
+        } else {
+          state.selected.add(card.id);
+        }
         render();
       },
     });
@@ -1006,9 +1028,8 @@ function guessedRank() {
   return naturals[0].rank;
 }
 
-function selectedValue() {
-  const values = { A: 20, "2": 20, "3": 5, "4": 5, "5": 5, "6": 5, "7": 5, "8": 10, "9": 10, "10": 10, J: 5, Q: 5, K: 5, JOKER: 50 };
-  return selectedCards().reduce((sum, c) => sum + (c.rank === "3" && (c.suit === "H" || c.suit === "D") ? 100 : values[c.rank]), 0);
+function selectedValue(cards = selectedCards()) {
+  return cards.reduce((sum, c) => sum + cardValue(c), 0);
 }
 
 /**
@@ -1072,7 +1093,7 @@ function runShapeSuit() {
 
 /** Cards in run order, wilds where they fill the gaps. */
 function selectedRun() {
-  const naturals = selectedNaturals().sort((a, b) => runIndex(a.rank) - runIndex(b.rank));
+  const naturals = selectedNaturals().sort((a, b) => runIndex(a.rank) - runIndex(b.rank) || a.id.localeCompare(b.id));
   const wilds = selectedCards().filter((c) => c.rank === "2" || c.rank === "JOKER").sort((a, b) => (a.rank === "2" ? -1 : 1) - (b.rank === "2" ? -1 : 1));
   const out = [];
   for (let i = 0; i < naturals.length; i++) {
@@ -1086,104 +1107,183 @@ function selectedRun() {
   return { cards: out, wildsLeft: wilds };
 }
 
-function beginAddTo() {
-  const g = game();
-  if (!g) return;
-  const teamIndex = g.seatTeams[me().seat];
-  const melds = g.melds[teamIndex] ?? [];
-  // A run is the only meld worth extending when the selection fits one end.
-  const runMeld = melds.find((m) => m.shape === "run" && canExtendRun(m));
-  if (runMeld) {
-    state.targetMeldId = runMeld.id;
-    state.mode = "add-to";
-    render();
-    return;
-  }
-  const rank = guessedRank();
-  if (!rank) {
-    toast("Select the matching cards in your hand first.");
-    return;
-  }
-  const meld = melds.find((m) => m.shape !== "run" && m.rank === rank);
-  if (!meld) {
-    toast(`You have no ${rankText(rank)} meld on the table.`);
-    return;
-  }
-  state.targetMeldId = meld.id;
-  state.mode = "add-to";
-  render();
-}
-
-function confirmMeld() {
+/** The lay the editor currently describes, or a message saying why it can't. */
+function layFromSelection() {
   if (state.newShape === "run") {
     const suit = runShapeSuit();
-    if (!suit) {
-      toast("A run is one suit — select three or more cards of one suit.");
-      return;
-    }
+    if (!suit) return { error: "A run is one suit — select cards of a single suit." };
     const { cards, wildsLeft } = selectedRun();
-    if (cards.length < 3) {
-      toast("Select at least three cards for a run.");
-      return;
-    }
-    if (wildsLeft.length) {
-      toast("Those wilds do not slot into the run.");
-      return;
-    }
+    if (wildsLeft.length) return { error: "Those wilds do not fit in the run." };
     const low = cards.find((c) => c.rank !== "2" && c.rank !== "JOKER");
-    if (!low) return;
-    send({
-      type: "meld",
-      meldId: null,
-      rank: low.rank,
-      cardIds: cards.map((c) => c.id),
-      shape: "run",
-      startSuit: suit,
-    });
-    state.selected.clear();
-    state.mode = "idle";
-    state.newShape = "set";
-    return;
+    if (!low) return { error: "Select at least one natural card for a run." };
+    return { lay: { rank: low.rank, cardIds: cards.map((c) => c.id), shape: "run", startSuit: suit } };
   }
   const rank = guessedRank();
-  if (!rank) return;
-  if (rank === "3") {
-    toast("Threes cannot be melded.");
-    return;
+  if (!rank) return { error: "Select at least one card." };
+  if (rank === "3") return { error: "Threes cannot be laid." };
+  return { lay: { rank, cardIds: [...state.selected] } };
+}
+
+/**
+ * Where the drafted lays leave the team's table. Used only to show a running
+ * total; the server re-checks every value before it accepts anything.
+ */
+function draftValue() {
+  const g = game();
+  const my = me();
+  if (!g || !my) return 0;
+  // What the team already has laid, plus every card in the draft.
+  const teamIndex = g.seatTeams[my.seat];
+  let value = g.meldValues[teamIndex] ?? 0;
+  for (const lay of state.draft) {
+    for (const id of lay.cardIds) value += cardValue(me().hand.find((c) => c.id === id));
   }
-  send({ type: "meld", meldId: null, rank, cardIds: [...state.selected] });
+  return value;
+}
+
+function draftNeeds() {
+  const g = game();
+  const my = me();
+  if (!g || !my) return 0;
+  const teamIndex = g.seatTeams[my.seat];
+  return boardThreshold(g.rules, g.teamScores[teamIndex] ?? 0);
+}
+
+/** The drafted lays: a tile each you can drop, plus the opening total so far. */
+function draftPanel() {
+  const box = document.createElement("div");
+  box.className = "draft";
+  const head = document.createElement("div");
+  head.className = "draft-head";
+  const need = draftNeeds();
+  const total = draftValue();
+  const teamIndex = game().seatTeams[me().seat];
+  const onBoard = game().onBoard[teamIndex];
+  // The lay being chosen now counts too, so the total moves as cards are
+  // tapped. Cards already in the draft are in `draftValue` and not counted twice.
+  const drafted = new Set(state.draft.flatMap((lay) => lay.cardIds));
+  const now = draftValue() + selectedValue(selectedCards().filter((c) => !drafted.has(c.id)));
+  head.textContent = onBoard
+    ? `Draft: ${state.draft.length} lay${state.draft.length === 1 ? "" : "s"}, ${total} points`
+    : `Opening total ${now} / ${need}${now >= need ? " ✓ on the board" : " — keep going"}`;
+  if (!onBoard && total >= need) head.classList.add("ok");
+  box.append(head);
+  const row = document.createElement("div");
+  row.className = "draft-row";
+  for (const [i, lay] of state.draft.entries()) {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "draft-tile";
+    const cards = lay.cardIds.map((id) => me().hand.find((c) => c.id === id)).filter(Boolean);
+    tile.textContent = lay.shape === "run" ? `Run ${runLabel(cards)}` : `${rankText(lay.rank)}s ×${cards.length}`;
+    tile.title = "Remove this lay";
+    tile.addEventListener("click", () => {
+      state.draft.splice(i, 1);
+      render();
+    });
+    row.append(tile);
+  }
+  box.append(row);
+  return box;
+}
+
+function sendLays(lays) {
+  const [first, ...rest] = lays;
+  send({
+    type: "meld",
+    meldId: null,
+    rank: first.rank,
+    cardIds: first.cardIds,
+    ...(first.shape ? { shape: first.shape } : {}),
+    ...(first.startSuit ? { startSuit: first.startSuit } : {}),
+    ...(rest.length ? { lays: rest.map((l) => ({ meldId: null, rank: l.rank, cardIds: l.cardIds, ...(l.shape ? { shape: l.shape } : {}), ...(l.startSuit ? { startSuit: l.startSuit } : {}) })) } : {}),
+  });
+}
+
+function clearDraft() {
+  state.draft = [];
   state.selected.clear();
   state.mode = "idle";
+  state.newShape = "set";
 }
 
-/** True when every selected natural sits directly below or above the run. */
-function canExtendRun(meld) {
-  const naturals = selectedNaturals();
-  return naturals.length > 0 && naturals.every((c) => canExtendRunWith(meld, c));
+/** Confirm the current editor lay into the draft, then lay everything. */
+function confirmMeld() {
+  const { lay, error } = layFromSelection();
+  if (!lay) {
+    toast(error);
+    return;
+  }
+  sendLays([...state.draft, lay]);
+  clearDraft();
 }
 
-function canExtendRunWith(meld, card) {
-  if (card.rank === "2" || card.rank === "JOKER" || card.rank === "3") return false;
-  const idx = meld.cards.filter((c) => c.rank !== "2" && c.rank !== "JOKER").map((c) => runIndex(c.rank));
-  const low = Math.min(...idx);
-  const high = Math.max(...idx);
-  const suit = meld.startSuit ?? meld.cards.find((c) => c.rank !== "2" && c.rank !== "JOKER")?.suit;
-  return card.suit === suit && (runIndex(card.rank) === low - 1 || runIndex(card.rank) === high + 1);
+/** Keep this lay in the draft and start another one. */
+function addAnotherLay() {
+  const { lay, error } = layFromSelection();
+  if (!lay) {
+    toast(error);
+    return;
+  }
+  state.draft.push(lay);
+  state.selected.clear();
+  state.newShape = "set";
+  state.mode = "new-meld";
+  render();
 }
 
 function confirmAdd() {
   const meld = findMeld(state.targetMeldId);
-  if (!meld) return;
-  // Both ends may go in one message; the server checks each card against the
-  // run's final span, so the order here only has to be stable.
+  if (!meld) {
+    toast("Tap a lay on the table first.");
+    return;
+  }
   const cards = [...state.selected]
     .map((id) => me().hand.find((c) => c.id === id))
     .filter(Boolean)
     .sort((a, b) => runIndex(a.rank) - runIndex(b.rank));
+  // Say plainly when a card cannot go on this lay, before the server does.
+  const wrong = cards.find((c) => !fitsLay(meld, c));
+  if (wrong) {
+    // Drop the card that cannot go there and keep the lay picked.
+    state.selected.delete(wrong.id);
+    toast(fitsLayError(meld, wrong));
+    render();
+    return;
+  }
+  // Both ends may go in one message; the server checks each card against the
+  // run's final span, so the order here only has to be stable.
   send({ type: "meld", meldId: meld.id, rank: meld.rank, cardIds: cards.map((c) => c.id) });
   state.selected.clear();
   state.mode = "idle";
   state.targetMeldId = null;
+}
+
+/** A rough client-side check: naturals must match the lay and its squares. */
+function fitsLay(meld, card) {
+  if (meld.locked) return false;
+  if (card.rank === "3") return false;
+  if (meld.shape === "run") {
+    if (card.rank === "2" || card.rank === "JOKER") return true;
+    return takesRunCard(meld, card);
+  }
+  return card.rank === "2" || card.rank === "JOKER" || card.rank === meld.rank;
+}
+
+const SUIT_WORD = { S: "spades", H: "hearts", D: "diamonds", C: "clubs" };
+
+function fitsLayError(meld, card) {
+  const what = meld.shape === "run" ? `the run ${meld.runLabel ?? ""}` : `${rankText(meld.rank)}s`;
+  if (meld.locked) return "That canasta is closed.";
+  if (card.rank === "3") return "Threes cannot be laid.";
+  if (meld.shape === "run") {
+    const suit = meld.startSuit ?? meld.cards.find((c) => c.rank !== "2" && c.rank !== "JOKER")?.suit;
+    if (card.suit !== suit) {
+      return `A run is all one suit: ${describe(card)} cannot join ${what}, which is all ${SUIT_WORD[suit] ?? ""}.`;
+    }
+    return `${describe(card)} does not sit at either end of ${what} or fill a gap in it. A run grows one card at a time, in its own suit.`;
+  }
+  return `That lay is ${what}; only ${rankText(meld.rank)}s (or a wild) can go on it.`;
 }
 
 function findMeld(id) {
