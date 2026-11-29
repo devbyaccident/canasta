@@ -8,7 +8,7 @@
 
 import { isBlackThree, isRedThree, isWild } from "../shared/cards.ts";
 import type { Card, ClientAction, GameState } from "../shared/types.ts";
-import { applyAction, bestMove, canPickUpDiscard, claimedTopCard, hasLegalMeld, topCardLays, wildSwaps } from "../shared/rules/engine.ts";
+import { applyAction, bestMove, canPickUpDiscard, claimedTopCard, hasLegalMeld, multiAction, topCardLays, wildSwaps } from "../shared/rules/engine.ts";
 
 /** Cheapest card that may safely be thrown away: wilds and points kept. */
 function discardPick(game: GameState, seat: number): string | null {
@@ -59,16 +59,10 @@ export function botAction(game: GameState, seat: number): ClientAction | null {
     }
     const move = bestMove(game, seat);
     if (move?.kind === "meld") {
-      // A new run must say so, or the engine would read it as a set.
-      return {
-        type: "meld",
-        meldId: move.meldId,
-        rank: move.rank,
-        cardIds: move.cardIds,
-        ...(move.meldId === null && move.plan?.[0]?.shape === "run"
-          ? { shape: "run" as const, startSuit: move.plan[0].startSuit }
-          : {}),
-      };
+      // The whole plan sends as one action, so the engine judges the opening
+      // on the plays together: a bot can open with two small sets, and a run
+      // as the first play still says so with its shape.
+      return multiAction(move.plan ?? [{ meldId: move.meldId, rank: move.rank, cardIds: move.cardIds }]);
     }
     // A hand of one that cannot go out is not a dead end: pass the turn by
     // discarding nothing useful — the engine refuses the last card, so the bot

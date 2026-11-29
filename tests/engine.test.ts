@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDeck, cardValue, isRedThree, isWild, rankPlural } from "../src/shared/cards.ts";
 import type { Card, Rank } from "../src/shared/types.ts";
-import { DEFAULT_RULES, MAX_LOG, applyAction, bestMove, createGame, gameFromView, canPickUpDiscard, hasLegalMeld, startNextRound, topCardLays, wildSwaps } from "../src/shared/rules/engine.ts";
+import { DEFAULT_RULES, MAX_LOG, applyAction, bestMove, createGame, gameFromView, canPickUpDiscard, hasLegalMeld, multiAction, startNextRound, topCardLays, wildSwaps } from "../src/shared/rules/engine.ts";
 import { buildGameView, handSize, runLabel } from "../src/shared/view.ts";
 import { normalizeRules } from "../src/shared/rules/rules.ts";
 import { boardThreshold, defaultRules, maxWilds, runSpan } from "../src/shared/rules/validate.ts";
@@ -423,6 +423,56 @@ test("a multi-lay list is all or nothing", () => {
   assert.equal(after.seats[0]!.hand.length, 7);
 });
 
+test("a team opens with several small plays in one action", () => {
+  const game = meldTurn([
+    card("7♠"), card("7♥"), card("7♦"), card("K♠"), card("K♥"), card("K♦"), card("8♠"), card("8♥"), card("8♦"),
+    card("9♣"),
+  ]);
+  // 21 points of sevens and 30 of kings: neither reaches 60 alone, and 51 is
+  // still short, so the pair is refused.
+  const ids = (descs: string[]) => descs.map((d) => idFrom(game.seats[0]!.hand, d));
+  let r = act(game, 0, {
+    type: "meld", meldId: null, rank: "7", cardIds: ids(["7♠", "7♥", "7♦"]),
+    lays: [{ meldId: null, rank: "K", cardIds: ids(["K♠", "K♥", "K♦"]) }],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.error!, /51/);
+  // A third play of 24 puts the team at 75 and it opens.
+  r = act(game, 0, {
+    type: "meld", meldId: null, rank: "7", cardIds: ids(["7♠", "7♥", "7♦"]),
+    lays: [
+      { meldId: null, rank: "K", cardIds: ids(["K♠", "K♥", "K♦"]) },
+      { meldId: null, rank: "8", cardIds: ids(["8♠", "8♥", "8♦"]) },
+    ],
+  });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.state!.teams[0]!.onBoard, true);
+  assert.equal(r.state!.teams[0]!.melds.length, 3);
+});
+
+test("bestMove offers the plays of a short opening together", () => {
+  // 40 of kings and 21 of sevens are 61: neither opens alone, and what the
+  // plan lays (kings and eights) is 64. The last card keeps the hand from
+  // going out on the plan.
+  const game = meldTurn([
+    card("K♠", 1), card("K♥", 1), card("K♦", 1), card("K♣", 1),
+    card("8♠", 1), card("8♥", 1), card("8♦", 1),
+    card("7♠", 1), card("7♥", 1), card("7♦", 1), card("9♣", 1),
+  ]);
+  const move = bestMove(game, 0);
+  assert.equal(move?.kind, "meld");
+  if (move?.kind !== "meld") return;
+  // 40 + 24 = 64: the plan lays both sets in one action.
+  assert.equal(move.plan?.length, 2);
+  assert.deepEqual(move.plan!.map((step) => step.rank).sort(), ["8", "K"]);
+  // The team opens with the two plays played together.
+  const res = act(game, 0, multiAction(move.plan!));
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.state!.teams[0]!.onBoard, true);
+  assert.equal(res.state!.teams[0]!.melds.length, 2);
+  assert.equal(res.state!.teams[0]!.meldValue, 64);
+});
+
 test("opening is judged on the team's total after the whole turn's melds", () => {
   const game = meldTurn([
     card("A♠"), card("A♥"), card("A♦"), card("K♠"), card("K♥"), card("J♣"),
@@ -521,7 +571,7 @@ test("going out with a canasta ends the round and scores", () => {
   game.stage = "mustMeldOrDiscard";
   game.meldedThisTurn = true;
   const kings = [
-    card("K♠"), card("K♥"), card("K♦"), card("K♣"),
+    card("K♠"), card("K♥"), card("K♦"), card("K♣", 1),
     card("K♠", 1), card("K♥", 1), card("K♦", 1),
   ];
   game.teams[0]!.melds = [{ id: "m1", rank: "K", cards: kings, canasta: true, closed: true }];
@@ -651,7 +701,7 @@ test("rules: a lower target ends the game sooner", () => {
     game.teams[0]!.melds.push({
       id: "m1",
       rank: "K",
-      cards: [card("K♠"), card("K♥"), card("K♦"), card("K♣"), card("K♠", 1), card("K♥", 1), card("K♦", 1)],
+      cards: [card("K♠"), card("K♥"), card("K♦"), card("K♣", 1), card("K♠", 1), card("K♥", 1), card("K♦", 1)],
       canasta: true,
       closed: true,
     } as never);

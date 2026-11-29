@@ -2,7 +2,7 @@ import { toast, clearToken } from "./net.js";
 import { onState, socket } from "./session.js";
 import { cardEl, cardBack, cardView, rankText, rankPlural, describe, sortHand, seatName, runLabel, RUN_RANK_ORDER } from "./cards.js";
 import { enablePush, registerServiceWorker } from "./push.js";
-import { applyAction, bestMove, gameFromView, pileTakeCount, topCardLays } from "../shared/rules/engine.js";
+import { applyAction, bestMove, gameFromView, multiAction, pileTakeCount, topCardLays } from "../shared/rules/engine.js";
 import { takesRunCard } from "../shared/rules/run-slots.js";
 import { boardThreshold, sortRun } from "../shared/rules/validate.js";
 import { installDrag, installDragStyles } from "./drag.js";
@@ -413,15 +413,14 @@ function render() {
         ? (move.plan?.length ? move.plan : [{ rank: move.rank, meldId: move.meldId, cardIds: move.cardIds }])
         : [];
       // Dry-run the whole turn so the review shows the real final discard.
+      // The plan is one action, judged as such: several small plays can open
+      // the team together.
       let g = start;
       let failed = null;
-      for (const step of plan) {
-        const res = applyAction(g, seat, stepAction(step));
-        if (!res.ok) {
-          failed = res.error;
-          break;
-        }
-        g = res.state;
+      if (plan.length) {
+        const res = applyAction(start, seat, multiAction(plan));
+        if (res.ok) g = res.state;
+        else failed = res.error;
       }
       if (failed) {
         toast(failed);
@@ -906,18 +905,13 @@ function openBestMove(start, seat, plan, discardId, claim = null) {
     ok: "Play it",
     open: () => {
       if (claim) send({ type: claim });
-      for (const step of plan) sendMeld(stepAction(step));
+      // The plan is one action: the engine judges the opening on the whole
+      // list, so a turn of several small plays can open the team.
+      if (plan.length) sendMeld(multiAction(plan));
       if (discardId) send({ type: "discard", cardId: discardId });
       state.selected.clear();
     },
   });
-}
-
-/** Translate one best-move plan step into the action a player would send. */
-function stepAction(step) {
-  return step.shape === "run"
-    ? { type: "meld", meldId: null, rank: step.rank, cardIds: step.cardIds, shape: "run", startSuit: step.startSuit }
-    : { type: "meld", meldId: step.meldId, rank: step.rank, cardIds: step.cardIds };
 }
 
 /**
@@ -1417,6 +1411,11 @@ function beginMeld() {
   state.mode = "new-meld";
   state.targetMeldId = null;
   state.newShape = "set";
+  // A new play starts before the team opens: anything drafted earlier was
+  // drafted for the opening and has to join it, or a lone play would be
+  // judged on its own. Drafted plays ask for the button again, like the table.
+  state.selected.clear();
+  state.runWilds = {};
   render();
 }
 
@@ -1666,16 +1665,26 @@ function draftPanel() {
   const row = document.createElement("div");
   row.className = "draft-row";
   for (const [i, lay] of state.draft.entries()) {
-    const tile = document.createElement("button");
-    tile.type = "button";
+    // The play and its remove button sit in one wrapper, so the ✕ is a target
+    // of its own and nobody takes a play off the draft by tapping its name.
+    const tile = document.createElement("div");
     tile.className = "draft-tile";
     const cards = lay.cardIds.map((id) => me().hand.find((c) => c.id === id)).filter(Boolean);
-    tile.textContent = lay.shape === "run" ? `Run ${runLabel(cards)}` : `${rankPlural(lay.rank)} ×${cards.length}`;
-    tile.title = "Remove this play";
-    tile.addEventListener("click", () => {
+    const what = lay.shape === "run" ? `Run ${runLabel(cards)}` : `${rankPlural(lay.rank)} ×${cards.length}`;
+    const label = document.createElement("span");
+    label.className = "draft-name";
+    label.textContent = what;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "draft-remove";
+    remove.textContent = "×";
+    remove.title = `Remove this play (${what})`;
+    remove.setAttribute("aria-label", `Remove this play: ${what}`);
+    remove.addEventListener("click", () => {
       state.draft.splice(i, 1);
       render();
     });
+    tile.append(label, remove);
     row.append(tile);
   }
   box.append(row);
@@ -1767,20 +1776,21 @@ function clearDraft() {
  * Run one lay through the engine, from the table as this player sees it, after
  * the lays already drafted. This is what catches a play the server would
  * refuse (a pile top that does not pay for the pile, mostly) before it is sent.
+ *
+ * The draft is judged the way it is sent: as one action, with `lay` last. The
+ * engine judges the opening on the whole list of plays at once, so a draft of
+ * two small sets is accepted while their points are still short, and refused
+ * when the action would leave the team short of its minimum; `error` is a
+ * string when the draft is refused.
  */
 function layProblem(lay, before = null) {
   const start = playableState();
   if (!start) return null;
   const seat = me().seat;
-  let g = start;
-  if (before) {
-    for (const step of before) {
-      const res = applyAction(g, seat, meldAction(step));
-      if (!res.ok) return res.error;
-      g = res.state;
-    }
-  }
-  const res = applyAction(g, seat, meldAction(lay));
+  const lays = [...(before ?? []), lay];
+  const [first, ...rest] = lays;
+  const action = { ...meldAction(first), lays: rest.map(meldAction) };
+  const res = applyAction(start, seat, action);
   return res.ok ? null : res.error;
 }
 
@@ -1806,6 +1816,8 @@ function confirmMeld() {
     toast(error);
     return;
   }
+  // This play is the last of the action: the opening total is judged now,
+  // against everything drafted before it.
   const problem = layProblem(lay, state.draft);
   if (problem) {
     toast(problem);
@@ -1822,6 +1834,7 @@ function addAnotherLay() {
     toast(error);
     return;
   }
+  // Another play will follow this one, so the opening total waits for it.
   const problem = layProblem(lay, state.draft);
   if (problem) {
     toast(problem);

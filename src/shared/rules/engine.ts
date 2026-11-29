@@ -541,13 +541,20 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
           shape: lay.shape,
           startSuit: lay.startSuit,
           wildSlots: lay.wildSlots,
-          deferOpening: i < lays.length - 1,
         });
         // A refusal puts the cards back on the table's list and, if a claimed
         // pile was settled and then rolled back, restores its claim as well.
         if (err) return fail(err);
         // A lay can end the round (going out); stop there.
         if (game.phase !== "playing") break;
+      }
+      // The opening is judged on the whole table the action leaves, so the
+      // plays of a turn can reach the minimum together however many there
+      // are (a lone play is a list of one). `deferOpening` is the plan
+      // search's way of laying the first play of a list it is still building.
+      if (game.phase === "playing" && !(action as MeldAction).deferOpening) {
+        const short = openingShortfall(game, team);
+        if (short) return fail(short);
       }
       return null;
     }
@@ -674,13 +681,26 @@ function takeClaimedPile(game: GameState, seat: number): Card[] {
   return rest;
 }
 
+/**
+ * Why a team still short of its opening minimum cannot be on the board yet, in
+ * the words the player reads; null once the table is enough (or the team
+ * opened). A claimed pile pays for itself, so it is never short.
+ */
+function openingShortfall(game: GameState, team: TeamState): string | null {
+  if (team.onBoard || game.pileTakenBy !== null) return null;
+  const need = boardThreshold(game.rules, team.score);
+  if (team.meldValue >= need) return null;
+  const band = team.score >= 1500 ? "from 1500 points" : team.score >= 1000 ? "from 1000 points" : "under 1000 points";
+  return `Your team needs ${need} points on the table to get on the board, the minimum ${band} (that turn would reach ${team.meldValue}). Play more cards this turn, or put several sets or runs out at once.`;
+}
+
 function placeMeld(
   game: GameState,
   seat: number,
   meldId: string | null,
   rank: Rank,
   cardIds: string[],
-  form: { shape?: MeldShape; startSuit?: Suit; wildSlots?: Record<string, Rank>; deferOpening?: boolean } = {},
+  form: { shape?: MeldShape; startSuit?: Suit; wildSlots?: Record<string, Rank> } = {},
 ): string | null {
   if (game.stage !== "mustMeldOrDiscard") return "Draw a card first.";
   if (cardIds.length === 0) return "Select at least one card.";
@@ -827,19 +847,12 @@ function placeMeld(
   // Before the team is on the board, everything it has laid down so far must
   // add up to its threshold. Checked once the whole meld is staged so several
   // melds can be laid in the same turn to reach it.
-  // Held back while more lays follow in the same action, so a team can open
-  // with several lays at once; the action's last lay checks the total.
-  // A claimed pile is settled by this lay: taking the pile puts the team on
-  // the board, so the pile is what pays the opening (see drawDiscard).
+  // The opening is judged by `runAction` on the whole table the action leaves,
+  // so a team can open with several plays at once (a lone play is a list of
+  // one). A claimed pile is settled by this lay: taking the pile puts the team
+  // on the board, so the pile is what pays the opening (see drawDiscard).
   if (pileTop && game.pileTakenBy === seat) {
     team.onBoard = true;
-  }
-  if (!team.onBoard && !form.deferOpening && team.meldValue < boardThreshold(game.rules, team.score)) {
-    const total = team.meldValue;
-    const need = boardThreshold(game.rules, team.score);
-    const band = team.score >= 1500 ? "from 1500 points" : team.score >= 1000 ? "from 1000 points" : "under 1000 points";
-    rollback();
-    return `Your team needs ${need} points on the table to get on the board, the minimum ${band} (that turn would reach ${total}). Play more cards this turn, or put several sets or runs out at once.`;
   }
 
   if (team.meldValue >= boardThreshold(game.rules, team.score)) team.onBoard = true;
@@ -1068,6 +1081,39 @@ export interface MeldStep {
   startSuit?: Suit;
 }
 
+type MeldLay = { meldId: string | null; rank: Rank; cardIds: string[]; shape?: MeldShape; startSuit?: Suit; wildSlots?: Record<string, Rank> };
+/** A meld action, with or without the search's `deferOpening` flag. */
+type MeldAction = { type: "meld"; meldId: string | null; rank: Rank; cardIds: string[]; shape?: MeldShape; startSuit?: Suit; lays?: MeldLay[]; deferOpening?: boolean };
+
+/** A plan sends as one action: its first step, then the rest as `lays`. */
+export function multiAction(steps: MeldStep[]): MeldAction {
+  const [first, ...rest] = steps;
+  const action = stepAction(first!);
+  if (!rest.length) return action;
+  // A lay is a bare play: it has no `type` of its own.
+  const lays = rest.map((step) => {
+    const { type: _type, ...lay } = stepAction(step);
+    return lay;
+  });
+  return { ...action, lays };
+}
+
+function stepAction(step: MeldStep): MeldAction {
+  return step.shape === "run"
+    ? { type: "meld", meldId: null, rank: step.rank, cardIds: step.cardIds, shape: "run", startSuit: step.startSuit }
+    : { type: "meld", meldId: step.meldId, rank: step.rank, cardIds: step.cardIds };
+}
+
+/** The plan step a candidate lay would make. */
+function stepOf(cand: Candidate): MeldStep {
+  const step: MeldStep = { rank: cand.rank, meldId: cand.meldId, cardIds: cand.cards.map((c) => c.id) };
+  if (cand.shape === "run") {
+    step.shape = "run";
+    step.startSuit = cand.startSuit;
+  }
+  return step;
+}
+
 export function bestMove(
   game: GameState,
   seat: number,
@@ -1191,9 +1237,15 @@ export function bestMove(
       best = plan;
     }
   };
-  /** From `state`, try every candidate lay after index `from`. */
-  const search = (state: GameState, from = 0, plan: typeof best = [], extra: Candidate[] = []): void => {
-    offer(plan, state.phase);
+  /**
+   * From `state`, try every candidate lay after index `from`. `root` is the
+   * turn as it stood before the plan's first play: the plan goes out as one
+   * action, so it is judged from there.
+   */
+  const search = (state: GameState, from = 0, plan: typeof best = [], extra: Candidate[] = [], root = state): void => {
+    // The plan is offered where it is laid (`offer(next, …)`), and a walk
+    // only ever offers a list whole: a short single play on its way to a
+    // list must never be offered on its own.
     if (plan.length >= 4 || state.phase !== "playing") return;
     // `extra` is tried before the shared list: the pile's top card after a
     // claim is not in the starting hand, so it is not among `unique`.
@@ -1204,24 +1256,32 @@ export function bestMove(
       // Each card can be laid once in a turn: never reuse a card an earlier
       // step of this plan already played.
       if (ids.some((id) => plan.some((step) => step.cardIds.includes(id)))) continue;
-      const stepAction: ClientAction = cand.shape === "run"
-        ? { type: "meld", meldId: null, rank: cand.rank, cardIds: ids, shape: "run", startSuit: cand.startSuit }
-        : { type: "meld", meldId: cand.meldId, rank: cand.rank, cardIds: ids };
-      const res = applyAction(state, seat, stepAction);
-      if (!res.ok || !res.state) continue;
-      const step: MeldStep = { rank: cand.rank, meldId: cand.meldId, cardIds: ids };
-      if (cand.shape === "run") {
-        step.shape = "run";
-        step.startSuit = cand.startSuit;
-      }
-      // A melded turn only discards from here on (the rules refuse any more
-      // melds), so a plan never extends past its first meld's turn.
-      if (res.state.meldedThisTurn) {
-        offer([...plan, step], res.state.phase);
+      // Each play is laid on the table as the turn stands, with the opening
+      // held back (`deferOpening`): before the team is on the board it may
+      // lay several plays at once, and only the whole list has to reach the
+      // total. Whether the play is legal at all is still checked.
+      const step = stepOf(cand);
+      const played = applyAction(state, seat, { ...stepAction(step), deferOpening: true } as MeldAction);
+      if (!played.ok || !played.state) continue;
+      const next = [...plan, step];
+      // The plan goes out as one action (`multiAction`), so it is the whole
+      // list that is offered. A first play that is short of the opening on
+      // its own is fine when a later play of the list brings the total up,
+      // so the walk below still lays it (with its opening check held back)
+      // and keeps going; only a list that leaves the team short is skipped.
+      if (next.length > 1) {
+        const whole = applyAction(root, seat, multiAction(next) as MeldAction);
+        if (!whole.ok || !whole.state) continue;
+        offer(next, whole.state.phase);
         continue;
       }
-      search(res.state, i + 1, [...plan, step], extra);
-      if (bestScore > 0 && state.phase !== "playing") return;
+      // A single play ends the turn. Once the team is on the board the play
+      // is judged on its own, exactly as the turn would send it.
+      if (played.state.teams[team.index]!.onBoard) {
+        offer(next, played.state.phase);
+        continue;
+      }
+      search(played.state, i + 1, next, extra, root);
     }
   };
   // Claiming the pile is one more way to take a cash: the play of its top card
