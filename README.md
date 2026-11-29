@@ -131,9 +131,12 @@ defaults, not a single official standard.
   wild may sit anywhere — a gap in the middle or either end — so K-Joker-J is a
   legal run of J–K. When a run is laid its wilds are told which card they stand
   for, so Q-J-Joker can read as 10-J-Q or J-Q-K. A run grows at either end, or
-  into a hole a wild left inside it (add the Q to K-Joker-J). Aces are left out of runs, because a wild 2 would
-  make A-2-3-4-5 ambiguous. A run of canasta size is a canasta like any other,
-  and a wild in a run is taken by the card it stands for, in that suit.
+  into a hole a wild left inside it (add the Q to K-Joker-J). The **ace** may
+  sit on top of the king (10-J-Q-K-A), and only there — it never joins lower down,
+  because below the 3 it would be next to a wild 2 and A-2-3-4-5 could be read
+  either way. A wild may not stand in for the ace or the 2. A run of canasta
+  size is a canasta like any other, and a wild in a run is taken by the card it
+  stands for, in that suit.
 - **Lays in a turn**: lay as many as you like; the table shows a running total
   against the opening minimum, so several small lays can open together.
 - **The discard pile** starts on a natural card: a 2 or joker dealt to it is

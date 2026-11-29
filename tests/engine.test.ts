@@ -1226,7 +1226,7 @@ test("a run grows with a card of its suit only, and a wild only into a gap", () 
   assert.match(String(wildRes.error), /wild|gap|natural/i);
 });
 
-test("runs run from 3 to king; aces are not in runs", () => {
+test("runs run from 3 up to the king, and the ace on top of it", () => {
   // 3 is the lowest rank a run can use, so 3-4-5 is the shortest low run.
   const low = [card("3♠"), card("4♠"), card("5♠"), card("9♣", 1)];
   const three = runTurn(low);
@@ -1241,7 +1241,13 @@ test("runs run from 3 to king; aces are not in runs", () => {
   const meldId = placed.state!.teams[0]!.melds[0]!.id;
   const ace = placed.state!;
   ace.seats = placed.state!.seats.map((p) => p && { ...p, hand: [...p.hand, card("A♠")] });
-  assert.equal(act(ace, 0, { type: "meld", meldId, rank: "J", cardIds: [card("A♠").id] }).ok, false);
+  // The ace only ever sits above a king: J-Q-K-A is legal.
+  const aced = act(ace, 0, { type: "meld", meldId, rank: "J", cardIds: [ace.seats[0]!.hand.find((c) => c.rank === "A")!.id] });
+  assert.equal(aced.ok, true, aced.error);
+  assert.deepEqual(aced.state!.teams[0]!.melds[0]!.cards.map((c) => c.rank), ["J", "Q", "K", "A"]);
+  // A run of 3-4-5 has no king, so its ace cannot be laid on the end.
+  const empty = runTurn([card("3♠"), card("4♠"), card("5♠"), card("9♣", 1)]);
+  give(empty, 0, [card("3♠"), card("4♠"), card("5♠"), card("9♣", 1)]);
   // An ace cannot start one either.
   const withAce = [card("A♠"), card("4♠"), card("5♠")];
   const game = runTurn(withAce);
@@ -1352,6 +1358,34 @@ function runActionStep(step: { rank: Rank; meldId: string | null; cardIds: strin
     ? { type: "meld" as const, meldId: null, rank: step.rank, cardIds: step.cardIds, shape: "run" as const, startSuit: step.startSuit as "S" | "H" | "D" | "C" }
     : { type: "meld" as const, meldId: step.meldId, rank: step.rank, cardIds: step.cardIds };
 }
+
+test("an ace never sits below the 3 in a run", () => {
+  const hand = [card("A♠"), card("3♠"), card("4♠"), card("5♠"), card("9♣", 1)];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  // A-3-4-5 is not a run, and the ace cannot start one.
+  assert.equal(act(game, 0, runAction([card("A♠"), card("3♠"), card("4♠"), card("5♠")], "S", "A", hand)).ok, false);
+  // Without the ace it is an ordinary run from the 3.
+  const plain = act(game, 0, runAction([card("3♠"), card("4♠"), card("5♠")], "S", "3", hand));
+  assert.equal(plain.ok, true, plain.error);
+});
+
+test("a wild may play the king to carry an ace, but never the ace itself", () => {
+  const hand = [card("10♠"), card("J♠"), card("Q♠"), card("A♠"), card("2♦"), card("9♣", 1)];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const wild = hand.find((c) => c.rank === "2")!;
+  const run = [card("10♠"), card("J♠"), card("Q♠"), wild, card("A♠")];
+  // With the wild stated as the king, 10-J-Q-K*-A is a run.
+  const ok = act(game, 0, { ...runAction(run, "S", "10", hand), wildSlots: { [wild.id]: "K" as Rank } });
+  assert.equal(ok.ok, true, ok.error);
+  // Without a king under it (no wild, no natural) the ace has nowhere to sit.
+  const bare = runTurn([card("10♠"), card("J♠"), card("Q♠"), card("A♠"), card("9♣", 1)]);
+  give(bare, 0, [card("10♠"), card("J♠"), card("Q♠"), card("A♠"), card("9♣", 1)]);
+  const gap = act(bare, 0, runAction([card("10♠"), card("J♠"), card("Q♠"), card("A♠")], "S", "10", bare.seats[0]!.hand));
+  assert.equal(gap.ok, false);
+  assert.match(gap.error!, /king/i);
+});
 
 test("the view labels a run and reports its shape", () => {
   const game = runTurn([card("5♥"), card("6♥"), card("7♥"), card("9♠")]);

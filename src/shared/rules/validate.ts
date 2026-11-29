@@ -55,11 +55,14 @@ export function isCanasta(rules: GameRules, meld: { cards: Card[]; shape?: strin
 // ---------------------------------------------------------------------------
 
 /**
- * The run's ranks from low to high: 3 through king. Aces are left out because
- * an ace can sit either side of the two, which would make A-2-3-4-5 ambiguous
- * once wilds fill holes — and wilds are 2s.
+ * The run's ranks from low to high: 3 through king, then the ace on top. The
+ * ace sits only above the king (10-J-Q-K-A): below the 3 it would be next to
+ * the 2, which is a wild, and A-2-3-4-5 could be read either way.
  */
-export const RUN_RANKS: Rank[] = ["3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+export const RUN_RANKS: Rank[] = ["3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
+
+/** The highest rank of a run, and the index of the ace above it. */
+const RUN_TOP = RUN_RANKS.indexOf("K");
 
 /** Position of a rank inside a run, or -1 when the card cannot be in one. */
 export function runRankIndex(rank: Rank): number {
@@ -103,44 +106,47 @@ export function runSpan(cards: Card[], suit?: Suit, wildSlots?: Record<string, R
   let low = Math.min(...idx);
   let high = Math.max(...idx);
   const slots: number[] = [];
-  if (wildSlots && wilds.length > 0) {
-    // Every wild must be placed by the player, and the run must be unbroken
-    // from its lowest to its highest card with each wild where it was put.
-    const stated: number[] = [];
-    for (const w of wilds) {
-      const rank = wildSlots[w.id];
-      if (rank === undefined) return null;
-      const at = runRankIndex(rank);
-      if (at < 0) return null;
-      stated.push(at);
-    }
-    if (new Set(stated).size !== stated.length) return null;
-    if (stated.some((at) => unique.has(at))) return null;
-    low = Math.min(low, ...stated);
-    high = Math.max(high, ...stated);
-    if (high - low + 1 !== unique.size + stated.length) return null;
-    slots.push(...stated);
-    slots.sort((a, b) => a - b);
-    return {
-      low: RUN_RANKS[low]!,
-      high: RUN_RANKS[high]!,
-      naturals: RUN_RANKS.filter((_, i) => unique.has(i)),
-      wildRanks: slots.map((i) => RUN_RANKS[i]!),
-    };
+  // Wilds the player has already placed keep the rank they were told. One
+  // left unplaced may fill any hole, but the ace only ever plays on top of the
+  // king, so a run holding the ace must have the king under it — a natural, or
+  // a wild playing it, chosen by the player or left for the run to decide.
+  const statedRanks = new Set((wildSlots ? wilds.map((w) => wildSlots[w.id]) : []).filter((r): r is Rank => r !== undefined));
+  const ace = unique.has(RUN_TOP + 1);
+  const kingNatural = unique.has(RUN_TOP);
+  const kingOpen = !kingNatural && !statedRanks.has("K") && wilds.length > statedRanks.size;
+  if (ace && !kingNatural && !statedRanks.has("K") && !kingOpen) return null;
+  for (const rank of statedRanks) {
+    const at = rank === undefined ? -1 : runRankIndex(rank);
+    if (at < 0 || at > RUN_TOP) return null;
+    if (unique.has(at)) return null;
   }
+  // Every rank between the lowest and highest card of the run is filled by a
+  // natural, a stated wild, or an unplaced wild in the hole it belongs to.
+  const ring = [...wilds.map((w) => (wildSlots ? wildSlots[w.id] : undefined)).filter((r): r is Rank => r !== undefined).map((r) => runRankIndex(r)), ...unique];
+  low = Math.min(...ring);
+  high = Math.max(...ring);
+  // The free wild goes on the king, so the ace is not left hanging.
+  if (ace && kingOpen) slots.push(RUN_TOP);
+  const holes: number[] = [];
+  // Spots already taken: a natural, a stated wild, or the king the free wild
+  // was just put on.
+  const taken = new Set<number>([...unique, ...slots, ...[...statedRanks].map((r) => runRankIndex(r))]);
   for (let i = low + 1; i < high; i++) {
-    if (!unique.has(i)) slots.push(i);
+    if (taken.has(i)) continue;
+    holes.push(i);
   }
+  if (holes.length > wilds.length - statedRanks.size - slots.length) return null;
+  slots.push(...holes);
   // Extra wilds extend the run at the ends. A wild cannot go below the 3 or
   // above the king: a wild there would be the 2 or the ace, which is not in a
   // run, so an over-long wild list has no legal reading.
-  let spare = wilds.length - slots.length;
+  let spare = wilds.length - statedRanks.size - slots.length;
   while (spare > 0 && low > 0) {
     low--;
     slots.push(low);
     spare--;
   }
-  while (spare > 0 && high < RUN_RANKS.length - 1) {
+  while (spare > 0 && high < RUN_TOP) {
     high++;
     slots.push(high);
     spare--;
@@ -220,6 +226,15 @@ export function validateRunShape(
   if (naturals.some((c) => runRankIndex(c.rank) < 0)) return "That card cannot be in a run.";
   const idx = naturals.map((c) => runRankIndex(c.rank));
   if (new Set(idx).size !== idx.length) return "A run cannot hold the same card twice.";
+  // The ace sits on the king only — a real king, or a wild playing one, either
+  // chosen by the player or left for the run to put there.
+  const kingUnderAce =
+    idx.includes(RUN_TOP) ||
+    wilds.some((w) => wildSlots?.[w.id] === "K") ||
+    wilds.some((w) => wildSlots?.[w.id] === undefined);
+  if (idx.includes(RUN_TOP + 1) && !kingUnderAce) {
+    return "An ace only joins a run on top of the king (J-Q-K-A).";
+  }
   if (wilds.length >= naturals.length) {
     const w = wilds.length === 1 ? "1 wild" : `${wilds.length} wilds`;
     return `A lay needs more natural cards than wilds (${naturals.length} natural${naturals.length === 1 ? "" : "s"}, ${w}).`;
@@ -272,6 +287,7 @@ export function checkWildSlots(
   for (const c of naturals) claimed.set(runRankIndex(c.rank), c.id);
   for (const w of wilds) {
     const at = runRankIndex(wildSlots[w.id]!);
+    if (at > RUN_TOP) return "A wild cannot be the ace: the ace sits above the king on its own.";
     if (at < 0) return "A wild cannot stand in for the 2 or the ace in a run.";
     const taken = claimed.get(at);
     if (taken !== undefined) return "Two cards cannot fill the same place in a run.";

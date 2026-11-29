@@ -311,7 +311,7 @@ function render() {
   discardBtn.setAttribute(
     "aria-label",
     myTurn && g.stage === "mustDraw" && g.discardPickupAllowed
-      ? "Take the discard pile"
+      ? "Claim the discard pile"
       : "See the cards on the discard pile",
   );
 
@@ -327,11 +327,20 @@ function render() {
   if (mustDraw) {
     const help = document.createElement("p");
     help.className = "hint";
+    const claim = g.discardTop;
     help.textContent = g.discardPickupAllowed
-      ? "Tap the discard pile to take it, or the stock to draw."
+      ? `Tap the discard pile to claim it with the ${describe(claim)}, or the stock to draw.`
       : "Tap the stock to draw.";
     controls.append(help);
   } else if (myTurn && g.stage === "mustMeldOrDiscard") {
+    // A claimed pile is on loan: the hint says what pays for it, and what
+    // happens if it is not paid.
+    if (g.pileTakenBy === mySeat && g.pileClaimTop) {
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.textContent = `Lay the ${describe(g.pileClaimTop)} with the pile to take the rest of it — or discard, and the pile goes back.`;
+      controls.append(hint);
+    }
     // A hint, not a rule: only appear for players who asked for it.
     const best = button("Best move");
     best.addEventListener("click", () => {
@@ -1124,7 +1133,10 @@ function runShapeSuit() {
  */
 function selectedRun() {
   const naturals = selectedNaturals().sort((a, b) => runIndex(a.rank) - runIndex(b.rank) || a.id.localeCompare(b.id));
-  const wilds = selectedCards().filter((c) => c.rank === "2" || c.rank === "JOKER").sort((a, b) => (a.rank === "2" ? -1 : 1) - (b.rank === "2" ? -1 : 1));
+  // Wilds are tried in the order the free places are taken: the hole first,
+  // then the low end, then the high end. That keeps each wild's default place
+  // the one it would give up, never one it has to be moved off.
+  const wilds = selectedCards().filter((c) => c.rank === "2" || c.rank === "JOKER").sort((a, b) => (a.rank === "JOKER" ? -1 : 1) - (b.rank === "JOKER" ? -1 : 1));
   const out = [];
   const placed = [];
   const free = [];
@@ -1142,7 +1154,7 @@ function selectedRun() {
     used.add(rank);
     out.push(w);
   }
-  // Then the gaps: one rank between two naturals.
+  // Then the gaps: one rank between two cards of the run.
   const sorted = [...naturals, ...placed.filter((w) => used.has(state.runWilds[w.id]))];
   sorted.sort((a, b) => runIndex(a.rank) - runIndex(b.rank));
   for (let i = 0; i < sorted.length; i++) {
@@ -1159,7 +1171,16 @@ function selectedRun() {
       out.push(wild);
     }
   }
-  // Then the ends: below the low natural, then above the high one.
+  // An ace only plays on the king: a free wild goes under it, and nowhere
+  // else if that is the whole hole between the selection and the ace.
+  const kIndex = RUN_RANK_ORDER.indexOf("K");
+  const aceTop = used.has("A") && !used.has("K") && out.find((c) => c.rank === "A") && free.length > 0;
+  if (aceTop) {
+    used.add("K");
+    out.push(free.shift());
+  }
+  // Then the ends: below the low card, then above the high one. A wild never
+  // goes below the 3 or above the king — those places are the 2 and the ace.
   const ranks = [...used].map((r) => runIndex(r)).filter((i) => i >= 0);
   let low = ranks.length ? Math.min(...ranks) : 0;
   let high = ranks.length ? Math.max(...ranks) : 0;
@@ -1168,11 +1189,13 @@ function selectedRun() {
     used.add(RUN_RANK_ORDER[low]);
     out.push(free.shift());
   }
-  while (free.length && high < RUN_RANK_ORDER.length - 1) {
+  while (free.length && high < kIndex) {
     high++;
     used.add(RUN_RANK_ORDER[high]);
     out.push(free.shift());
   }
+  if (aceTop) high = Math.max(high, kIndex);
+  out.sort((a, b) => runIndex(a.rank) - runIndex(b.rank));
   return { cards: out, wildsLeft: free, placed };
 }
 
@@ -1249,17 +1272,23 @@ function wildSlotsFor(cards) {
     const chosen = state.runWilds[c.id];
     if (chosen && !naturals.has(chosen)) out[c.id] = chosen;
   }
-  // A wild without a choice fills a hole between two naturals of the run.
+  // A wild without a choice fills a hole between two cards of the run. An ace
+  // is only reachable through the king, so a wild under an ace is the king.
+  const kIndex = RUN_RANK_ORDER.indexOf("K");
   for (const c of cards) {
     if (c.rank !== "2" && c.rank !== "JOKER") continue;
     if (out[c.id]) continue;
     const at = cards.indexOf(c);
     const before = cards.slice(0, at).reverse().find((k) => k.rank !== "2" && k.rank !== "JOKER");
     const after = cards.slice(at + 1).find((k) => k.rank !== "2" && k.rank !== "JOKER");
+    if (after && after.rank === "A" && !naturals.has("K")) {
+      out[c.id] = "K";
+      continue;
+    }
     if (!before || !after) continue;
     const from = runIndex(before.rank);
     const to = runIndex(after.rank);
-    if (to - from === 2) out[c.id] = RUN_RANK_ORDER[from + 1];
+    if (to - from === 2 && to <= kIndex) out[c.id] = RUN_RANK_ORDER[from + 1];
   }
   return out;
 }

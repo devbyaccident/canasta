@@ -1,5 +1,5 @@
 import type { Card } from "../types.ts";
-import { isRunShape, runRankIndex, sortRun } from "./validate.ts";
+import { RUN_RANKS, isRunShape, runRankIndex, sortRun } from "./validate.ts";
 import type { Meld } from "../types.ts";
 
 /**
@@ -26,9 +26,9 @@ export function runOpenSquares(meld: Meld): number[] {
   const open: number[] = [low - 1];
   for (let at = low + 1; at < high; at++) if (!slots.includes(at)) open.push(at);
   open.push(high + 1);
-  // 3 is the lowest rank and the king the highest; a square outside that is
-  // not part of a run.
-  return open.filter((at) => at >= 0 && at < 11);
+  // 3 is the lowest rank and the ace the highest (it sits on the king only);
+  // a square outside that is not part of a run.
+  return open.filter((at) => at >= 0 && at <= RUN_RANKS.indexOf("A"));
 }
 
 /** True if `card` would go on this run: at an end, or into a wild's hole. */

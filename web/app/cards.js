@@ -165,7 +165,9 @@ export function runLabel(cards) {
   const firstWild = cards.findIndex(isWild);
   const lastWild = cards.length - 1 - [...cards].reverse().findIndex(isWild);
   if (firstWild === 0) low = Math.max(0, low - 1);
-  if (lastWild === cards.length - 1) high = Math.min(RUN_RANK_ORDER.length - 1, high + 1);
+  // A wild at the top may be the king, never the ace: that is the ace's own.
+  const kIndex = RUN_RANK_ORDER.indexOf("K");
+  if (lastWild === cards.length - 1) high = Math.min(kIndex, high + 1);
   const lowRank = RUN_RANK_ORDER[low];
   const highRank = RUN_RANK_ORDER[high];
   const natural = cards.find((c) => c.rank !== "2" && c.rank !== "JOKER");
@@ -173,5 +175,5 @@ export function runLabel(cards) {
   return `${lowRank === highRank ? lowRank : `${lowRank}–${highRank}`}${glyph ? ` ${glyph}` : ""}`;
 }
 
-/** Run order: 3 through king. Aces are not in runs (see the engine's RUN_RANKS). */
-export const RUN_RANK_ORDER = ["3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+/** Run order: 3 through king, then the ace on top (see the engine's RUN_RANKS). */
+export const RUN_RANK_ORDER = ["3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
