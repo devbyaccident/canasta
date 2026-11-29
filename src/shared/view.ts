@@ -1,7 +1,7 @@
 // Derives what a given player is allowed to see and do.
 
 import { isWild, sortHand } from "./cards.ts";
-import { canPickUpDiscard } from "./rules/engine.ts";
+import { canPickUpDiscard, claimedTopCard } from "./rules/engine.ts";
 import { runBounds, runSpan } from "./rules/validate.ts";
 import type {
   Card,
@@ -114,10 +114,13 @@ export function buildGameView(game: GameState, viewer: number | null = null): Ga
     discardCount: game.discard.length,
     discards: game.discard.map((card, i) => ({ seat: game.discardSeats[i] ?? -1, card })),
     pileTakenBy: game.pileTakenBy ?? null,
+    pileClaimTop: claimedTopCard(game),
     stockCount: game.stock.length,
     redThrees: game.redThrees,
     firstTurn: game.firstTurn,
-    discardPickupAllowed: canPickUpDiscard(game, game.currentSeat),
+    // Asked for the viewer, not the current seat: a redacted view is handed
+    // to the player who must decide, and the old answer was another seat's.
+    discardPickupAllowed: viewer === null ? false : canPickUpDiscard(game, viewer),
     lastAction: game.lastAction ? maskLog(game.lastAction, nameOf) : null,
     log: (game.log ?? []).map((e) => ({ round: e.round, text: maskLog(e.text, nameOf) })),
     scores: game.scores,

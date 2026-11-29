@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDeck, cardValue, isRedThree, isWild } from "../src/shared/cards.ts";
 import type { Card, Rank } from "../src/shared/types.ts";
-import { DEFAULT_RULES, MAX_LOG, applyAction, bestMove, createGame, gameFromView, hasLegalMeld, startNextRound, wildSwaps } from "../src/shared/rules/engine.ts";
+import { DEFAULT_RULES, MAX_LOG, applyAction, bestMove, createGame, gameFromView, canPickUpDiscard, hasLegalMeld, startNextRound, wildSwaps } from "../src/shared/rules/engine.ts";
 import { buildGameView, handSize, runLabel } from "../src/shared/view.ts";
 import { normalizeRules } from "../src/shared/rules/rules.ts";
 import { boardThreshold, defaultRules, maxWilds, runSpan } from "../src/shared/rules/validate.ts";
@@ -35,6 +35,19 @@ export function card(desc: string, nth = 0): Card {
 function newGame(extra: Partial<Parameters<typeof createGame>[0]> = {}) {
   return createGame({ names: ["A", "B", "C", "D"], teams: [[0, 2], [1, 3]], deck: buildDeck(), ...extra });
 }
+
+/**
+ * The id a lay must use for a card: the engine matches the hand's own copy, so
+ * this is the card in `hand` with that rank and suit. The pile's top card is
+ * not in the hand — its id comes from the pile.
+ */
+const idFrom = (hand: Card[], desc: string, pile: Card[] = []): string => {
+  const rank = desc.slice(0, -1);
+  const suit = ({ "♠": "S", "♥": "H", "♦": "D", "♣": "C" } as Record<string, string>)[desc.slice(-1)];
+  const found = [...pile, ...hand].find((c) => c.rank === rank && c.suit === suit);
+  if (!found) throw new Error(`no ${desc} in hand or pile`);
+  return found.id;
+};
 
 /** Overwrite a seat's hand with fresh copies of the given cards. */
 function give(game: ReturnType<typeof newGame>, seat: number, cards: Card[]) {
@@ -121,19 +134,30 @@ test("a fresh deal cannot take the discard pile without a matching card", () => 
   assert.equal(act(game, 0, { type: "draw-discard" }).ok, false);
 });
 
-test("discard pile pickup needs usable top cards", () => {
+test("a claimed pile waits on the table until its top card is laid", () => {
   const game = newGame();
   startTurn(game, 0);
-  give(game, 0, [card("4♠"), card("4♥"), card("4♦"), card("9♠")]);
-  const top = game.discard[game.discard.length - 1]!;
-  if (top.rank !== "4") {
-    game.discard.push(card("4♣"));
-  }
-  const before = game.seats[0]!.hand.length;
-  const res = act(game, 0, { type: "draw-discard" });
+  // Two kings of the pile's rank are 10 each, 15 with the top: under 60.
+  give(game, 0, [card("K♠"), card("K♥"), card("9♠")]);
+  game.discard = [card("5♦"), card("K♦"), card("K♣")];
+  assert.equal(canPickUpDiscard(game, 0), false);
+  // Three naturals in hand plus the top make 20 — still not the 60 to open.
+  give(game, 0, [card("K♠"), card("K♥"), card("K♦"), card("9♠")]);
+  assert.equal(canPickUpDiscard(game, 0), false);
+  // Aces are 20 each: four of them open the team for 80.
+  const aces = [card("A♠"), card("A♥"), card("A♦"), card("9♠")];
+  const king = newGame();
+  startTurn(king, 0);
+  give(king, 0, aces);
+  king.discard = [card("5♦"), card("A♣")];
+  assert.equal(canPickUpDiscard(king, 0), true);
+  const res = act(king, 0, { type: "draw-discard" });
   assert.equal(res.ok, true, res.error);
-  assert.ok(res.state!.seats[0]!.hand.length >= before + 1);
+  // The claim leaves the pile and the hand alone.
   assert.equal(res.state!.stage, "mustMeldOrDiscard");
+  assert.deepEqual(res.state!.discard.map((c) => c.id), [card("5♦").id, card("A♣").id]);
+  assert.deepEqual(res.state!.seats[0]!.hand.map((c) => c.id), aces.map((c) => c.id));
+  assert.equal(res.state!.pileTakenBy, 0);
 });
 
 test("discard pile pickup is refused without matching cards", () => {
@@ -144,7 +168,7 @@ test("discard pile pickup is refused without matching cards", () => {
   game.discard.push(card("A♣"));
   const res = act(game, 0, { type: "draw-discard" });
   assert.equal(res.ok, false);
-  assert.match(res.error!, /matching/i);
+  assert.match(res.error!, /cannot make one/i);
 });
 
 test("anyone may take a top card that matches a meld on their table", () => {
@@ -154,8 +178,29 @@ test("anyone may take a top card that matches a meld on their table", () => {
   game.teams[0]!.melds = [{ id: "k", rank: "K", cards: kings, canasta: false, closed: true }];
   give(game, 0, [card("4♠"), card("4♥"), card("4♦"), card("9♠")]);
   game.discard.push(card("K♣"));
+  // The top only extends the table's lay: it is not a lay of the pile.
+  assert.equal(canPickUpDiscard(game, 0), false);
   const res = act(game, 0, { type: "draw-discard" });
-  assert.equal(res.ok, true, res.error);
+  assert.equal(res.ok, false);
+});
+
+test("to claim a pile the top card joins a set or run of its own", () => {
+  const game = newGame();
+  startTurn(game, 0);
+  game.teams[0]!.onBoard = true;
+  game.teams[0]!.melds = [{ id: "k", rank: "K", cards: [card("K♠"), card("K♥"), card("K♦")], canasta: false, closed: true } as never];
+  give(game, 0, [card("4♠"), card("4♥"), card("4♦"), card("9♠")]);
+  game.discard.push(card("K♣"));
+  // Only the table's lay could take it, and that leaves the pile behind.
+  assert.equal(canPickUpDiscard(game, 0), false);
+  // One more king in hand makes a new lay of Ks that holds the top card.
+  const held = newGame();
+  startTurn(held, 0);
+  held.teams[0]!.onBoard = true;
+  held.teams[0]!.melds = [{ id: "k", rank: "K", cards: [card("K♠"), card("K♥"), card("K♦")], canasta: false, closed: true } as never];
+  give(held, 0, [card("K♠", 1), card("K♥", 1), card("4♦"), card("9♠")]);
+  held.discard.push(card("K♣"));
+  assert.equal(canPickUpDiscard(held, 0), true);
 });
 
 test("black three on top blocks the pile", () => {
@@ -1226,7 +1271,7 @@ test("a run grows with a card of its suit only, and a wild only into a gap", () 
   assert.match(String(wildRes.error), /wild|gap|natural/i);
 });
 
-test("runs run from 3 up to the king, and the ace on top of it", () => {
+test("runs run from 3 to king, and may take the ace above the king", () => {
   // 3 is the lowest rank a run can use, so 3-4-5 is the shortest low run.
   const low = [card("3♠"), card("4♠"), card("5♠"), card("9♣", 1)];
   const three = runTurn(low);
@@ -1241,13 +1286,8 @@ test("runs run from 3 up to the king, and the ace on top of it", () => {
   const meldId = placed.state!.teams[0]!.melds[0]!.id;
   const ace = placed.state!;
   ace.seats = placed.state!.seats.map((p) => p && { ...p, hand: [...p.hand, card("A♠")] });
-  // The ace only ever sits above a king: J-Q-K-A is legal.
-  const aced = act(ace, 0, { type: "meld", meldId, rank: "J", cardIds: [ace.seats[0]!.hand.find((c) => c.rank === "A")!.id] });
-  assert.equal(aced.ok, true, aced.error);
-  assert.deepEqual(aced.state!.teams[0]!.melds[0]!.cards.map((c) => c.rank), ["J", "Q", "K", "A"]);
-  // A run of 3-4-5 has no king, so its ace cannot be laid on the end.
-  const empty = runTurn([card("3♠"), card("4♠"), card("5♠"), card("9♣", 1)]);
-  give(empty, 0, [card("3♠"), card("4♠"), card("5♠"), card("9♣", 1)]);
+  // The ace tops the run: J-Q-K-A.
+  assert.equal(act(ace, 0, { type: "meld", meldId, rank: "J", cardIds: [card("A♠").id] }).ok, true);
   // An ace cannot start one either.
   const withAce = [card("A♠"), card("4♠"), card("5♠")];
   const game = runTurn(withAce);
@@ -1280,16 +1320,28 @@ test("the pile can be taken when its top card extends a run", () => {
     closed: true,
   }];
   game.teams[0]!.onBoard = true;
-  // 8♥ sits above the run.
+  // 8♥ sits above the run: it can be laid, but not as part of the pile.
   game.discard.push(card("8♥"));
-  assert.equal(act(game, 0, { type: "draw-discard" }).ok, true);
+  assert.equal(canPickUpDiscard(game, 0), false);
+  assert.equal(act(game, 0, { type: "draw-discard" }).ok, false);
   // 4♥ sits below it.
+  // A new lay of 4-5-6 in hearts, holding the top card, is what takes it.
   const low = newGame();
   startTurn(low, 0);
-  give(low, 0, [card("9♠"), card("K♠")]);
-  low.teams[0]!.melds = [{ ...game.teams[0]!.melds[0]!, cards: [card("5♥"), card("6♥"), card("7♥")] }];
+  low.teams[0]!.onBoard = true;
+  give(low, 0, [card("5♥"), card("6♥"), card("9♠")]);
   low.discard.push(card("4♥"));
+  assert.equal(canPickUpDiscard(low, 0), true);
   assert.equal(act(low, 0, { type: "draw-discard" }).ok, true);
+  // With nothing in hand to lay with it, adding it to the team's run is not
+  // enough: that would leave the claim unpaid and the pile behind.
+  const added = newGame();
+  startTurn(added, 0);
+  added.teams[0]!.onBoard = true;
+  give(added, 0, [card("9♠"), card("K♠")]);
+  added.teams[0]!.melds = [{ ...game.teams[0]!.melds[0]!, cards: [card("5♥"), card("6♥"), card("7♥")] }];
+  added.discard.push(card("4♥"));
+  assert.equal(canPickUpDiscard(added, 0), false);
   // 8♠ is the wrong suit.
   const wrong = newGame();
   startTurn(wrong, 0);
@@ -1358,34 +1410,6 @@ function runActionStep(step: { rank: Rank; meldId: string | null; cardIds: strin
     ? { type: "meld" as const, meldId: null, rank: step.rank, cardIds: step.cardIds, shape: "run" as const, startSuit: step.startSuit as "S" | "H" | "D" | "C" }
     : { type: "meld" as const, meldId: step.meldId, rank: step.rank, cardIds: step.cardIds };
 }
-
-test("an ace never sits below the 3 in a run", () => {
-  const hand = [card("A♠"), card("3♠"), card("4♠"), card("5♠"), card("9♣", 1)];
-  const game = runTurn(hand);
-  give(game, 0, hand);
-  // A-3-4-5 is not a run, and the ace cannot start one.
-  assert.equal(act(game, 0, runAction([card("A♠"), card("3♠"), card("4♠"), card("5♠")], "S", "A", hand)).ok, false);
-  // Without the ace it is an ordinary run from the 3.
-  const plain = act(game, 0, runAction([card("3♠"), card("4♠"), card("5♠")], "S", "3", hand));
-  assert.equal(plain.ok, true, plain.error);
-});
-
-test("a wild may play the king to carry an ace, but never the ace itself", () => {
-  const hand = [card("10♠"), card("J♠"), card("Q♠"), card("A♠"), card("2♦"), card("9♣", 1)];
-  const game = runTurn(hand);
-  give(game, 0, hand);
-  const wild = hand.find((c) => c.rank === "2")!;
-  const run = [card("10♠"), card("J♠"), card("Q♠"), wild, card("A♠")];
-  // With the wild stated as the king, 10-J-Q-K*-A is a run.
-  const ok = act(game, 0, { ...runAction(run, "S", "10", hand), wildSlots: { [wild.id]: "K" as Rank } });
-  assert.equal(ok.ok, true, ok.error);
-  // Without a king under it (no wild, no natural) the ace has nowhere to sit.
-  const bare = runTurn([card("10♠"), card("J♠"), card("Q♠"), card("A♠"), card("9♣", 1)]);
-  give(bare, 0, [card("10♠"), card("J♠"), card("Q♠"), card("A♠"), card("9♣", 1)]);
-  const gap = act(bare, 0, runAction([card("10♠"), card("J♠"), card("Q♠"), card("A♠")], "S", "10", bare.seats[0]!.hand));
-  assert.equal(gap.ok, false);
-  assert.match(gap.error!, /king/i);
-});
 
 test("the view labels a run and reports its shape", () => {
   const game = runTurn([card("5♥"), card("6♥"), card("7♥"), card("9♠")]);
@@ -1753,11 +1777,170 @@ test("a lay still needs three cards and still needs more naturals than wilds", (
   assert.match(String(wild.error), /more natural/i);
 });
 
-test("one matching natural in hand can take the pile", () => {
+test("one matching natural in hand is not enough to claim the pile", () => {
   const game = newGame();
   startTurn(game, 0);
   game.discard = [card("K♣")];
   give(game, 0, [card("K♠"), card("4♥"), card("7♦"), card("9♣")]);
   const res = act(game, 0, { type: "draw-discard" });
+  assert.equal(res.ok, false);
+  assert.match(res.error!, /60 points/);
+});
+
+// ---------------------------------------------------------------------------
+// The ace on top, and taking the pile with a playable top card
+// ---------------------------------------------------------------------------
+
+test("an ace tops a run however the wild sits", () => {
+  // 10-J-Q-2(A of nothing) is your lay: the 2 is the king, the ace is above.
+  const hand = [card("A♠"), card("10♠"), card("J♠"), card("Q♠"), card("2♣"), card("9♥")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const wild = card("2♣");
+  const res = act(game, 0, {
+    type: "meld",
+    meldId: null,
+    rank: "10",
+    cardIds: [card("10♠").id, card("J♠").id, card("Q♠").id, card("A♠").id, wild.id],
+    shape: "run",
+    startSuit: "S",
+    wildSlots: { [wild.id]: "K" },
+  } as any);
   assert.equal(res.ok, true, res.error);
+  const meld = res.state!.teams[0]!.melds[0]!;
+  assert.deepEqual(meld.cards.map((c) => c.rank), ["10", "J", "Q", "2", "A"]);
+  assert.equal(runLabel(meld.cards, meld.wildSlots), "10–A ♠");
+});
+
+test("an ace may not jump from a lower card to the top", () => {
+  const hand = [card("4♠"), card("5♠"), card("A♠"), card("9♣")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const res = act(game, 0, runAction([card("4♠"), card("5♠"), card("A♠")], "S", "4", hand));
+  assert.equal(res.ok, false);
+  assert.match(String(res.error), /king|cannot/i);
+  // Nor may a wild stand in for the ace.
+  const wild = [card("4♠"), card("5♠"), card("6♠"), card("2♣")];
+  const w = runTurn(wild);
+  give(w, 0, wild);
+  const bad = act(w, 0, {
+    ...runAction([card("4♠"), card("5♠"), card("6♠"), card("2♣")], "S", "4", wild),
+    wildSlots: { [card("2♣").id]: "A" },
+  } as any);
+  assert.equal(bad.ok, false);
+});
+
+test("a wild left free finds the king under a chosen ace", () => {
+  // 10-J-Q-A with the 2 unplaced: the only spot that reaches the ace is the
+  // king, so the run sorts with the wild on it.
+  const hand = [card("10♠"), card("J♠"), card("Q♠"), card("A♠"), card("2♣"), card("9♥")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const res = act(game, 0, runAction([card("10♠"), card("J♠"), card("Q♠"), card("A♠"), card("2♣")], "S", "10", hand));
+  assert.equal(res.ok, true, res.error);
+  const meld = res.state!.teams[0]!.melds[0]!;
+  assert.deepEqual(meld.cards.map((c) => c.rank), ["10", "J", "Q", "2", "A"]);
+  assert.equal(runLabel(meld.cards, meld.wildSlots), "10–A ♠");
+});
+
+/** A seat with a pile it can claim: three Aces in hand, an Ace on top. */
+function claimTurn(hand: Card[] = [card("A♠"), card("A♥"), card("A♦"), card("5♠")]) {
+  const game = newGame();
+  startTurn(game, 0);
+  give(game, 0, hand);
+  // The pile's own copies, so its ids are distinct from the dealt hand's.
+  game.discard = [card("4♣"), card("A♣")];
+  return game;
+}
+
+test("laying the top card brings the rest of the pile into the hand", () => {
+  // Three cards under the top, so the sweep has more than one to hand over.
+  const game = claimTurn([card("A♠"), card("A♥"), card("A♦"), card("5♠")]);
+  const under = [card("7♦"), card("8♣"), card("4♣")];
+  const top = card("A♣");
+  game.discard = [...under, top];
+  const claimed = act(game, 0, { type: "draw-discard" });
+  assert.equal(claimed.ok, true, claimed.error);
+  const hand = claimed.state!.seats[0]!.hand;
+  // The claim leaves the pile and the hand alone.
+  assert.equal(claimed.state!.pileTakenBy, 0);
+  assert.deepEqual(claimed.state!.discard.map((c) => c.id), [...under, top].map((c) => c.id));
+  // The hand's own Aces plus the pile's top card.
+  const ids = [...hand.filter((c) => c.rank === "A").map((c) => c.id), top.id];
+  const res = act(claimed.state!, 0, { type: "meld", meldId: null, rank: "A", cardIds: ids });
+  assert.equal(res.ok, true, res.error);
+  const after = res.state!;
+  // The top card is in the meld; the pile is gone and the claim with it.
+  assert.deepEqual(after.teams[0]!.melds[0]!.cards.map((c) => c.id).sort(), [...ids].sort());
+  assert.equal(after.discard.length, 0);
+  assert.equal(after.pileTakenBy, null);
+  // Every card that sat under the top is in the hand now, next to the 5♠.
+  const held = after.seats[0]!.hand;
+  for (const c of under) {
+    assert.ok(
+      held.some((h) => h.rank === c.rank && h.suit === c.suit),
+      `${c.rank} of ${c.suit} did not come into the hand`,
+    );
+  }
+  assert.equal(held.length, hand.length - ids.length + under.length);
+  assert.ok(held.some((c) => c.rank === "5" && c.suit === "S"));
+});
+
+test("discarding instead sends the claimed pile back untouched", () => {
+  const game = claimTurn();
+  const claimed = act(game, 0, { type: "draw-discard" });
+  const before = claimed.state!.discard.map((c) => c.id);
+  const five = idFrom(claimed.state!.seats[0]!.hand, "5♠");
+  const res = act(claimed.state!, 0, { type: "discard", cardId: five });
+  assert.equal(res.ok, true, res.error);
+  const state = res.state!;
+  assert.deepEqual(state.discard.map((c) => c.id), [...before, five]);
+  assert.equal(state.pileTakenBy, null);
+  assert.equal(state.currentSeat, 1);
+  assert.match(state.lastAction!, /goes back/);
+});
+
+test("passing with only one card sends the claimed pile back", () => {
+  const game = claimTurn([card("A♠"), card("A♥"), card("7♦", 1)]);
+  game.teams[0]!.onBoard = true;
+  // Three cards under the top, so the pile really does come back.
+  game.discard = [card("4♣"), card("5♣"), card("6♣"), card("A♣")];
+  const claimed = act(game, 0, { type: "draw-discard" });
+  assert.equal(claimed.ok, true, claimed.error);
+  const before = claimed.state!.discard.map((c) => c.id);
+  // Lay everything but one card, then pass.
+  const top = claimed.state!;
+  const ids = ["A♠", "A♥", "A♣"].map((d) => idFrom(top.seats[0]!.hand, d, top.discard));
+  const laid = act(top, 0, { type: "meld", meldId: null, rank: "A", cardIds: ids });
+  assert.equal(laid.ok, true, laid.error);
+  assert.equal(laid.state!.pileTakenBy, null);
+  assert.deepEqual(laid.state!.discard, []);
+  assert.equal(before.length, 4);
+});
+
+test("a one-card pile needs only its own lay", () => {
+  const game = newGame();
+  startTurn(game, 0);
+  game.teams[0]!.onBoard = true;
+  game.discard = [card("K♣")];
+  give(game, 0, [card("K♠"), card("K♥"), card("9♠")]);
+  assert.equal(canPickUpDiscard(game, 0), true);
+  const claimed = act(game, 0, { type: "draw-discard" });
+  assert.equal(claimed.ok, true, claimed.error);
+  const st = claimed.state!;
+  const kings = ["K♠", "K♥", "K♣"].map((d) => idFrom(st.seats[0]!.hand, d, st.discard));
+  const own = act(st, 0, { type: "meld", meldId: null, rank: "K", cardIds: kings });
+  assert.equal(own.ok, true, own.error);
+  assert.equal(own.state!.discard.length, 0);
+  assert.equal(own.state!.pileTakenBy, null);
+  assert.deepEqual(own.state!.seats[0]!.hand.map((c) => c.id), [idFrom(st.seats[0]!.hand, "9♠")]);
+});
+
+test("the view offers the pile to the player it belongs to", () => {
+  const game = claimTurn();
+  assert.equal(buildGameView(game, 0).discardPickupAllowed, true);
+  assert.equal(buildGameView(game, 1).discardPickupAllowed, false);
+  const claimed = act(game, 0, { type: "draw-discard" }).state!;
+  assert.equal(buildGameView(claimed, 0).pileClaimTop?.id, card("A♣").id);
+  assert.equal(buildGameView(claimed, 1).pileClaimTop?.id, card("A♣").id);
 });

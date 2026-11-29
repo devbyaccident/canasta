@@ -318,8 +318,13 @@ export interface GameView {
   discardCount: number;
   /** Every card still in the pile, oldest first, with who threw it. */
   discards: DiscardEntry[];
-  /** Seat that took the pile on its last turn, while it is still "just taken". */
+  /**
+   * Seat that has claimed the pile and still owes the lay that pays for it:
+   * the pile stays on the table until that top card is laid.
+   */
   pileTakenBy: number | null;
+  /** The top card a pending claim must lay before the rest comes into hand. */
+  pileClaimTop: Card | null;
   stockCount: number;
   redThrees: Array<{ seat: number; card: Card }>;
   firstTurn: boolean;
