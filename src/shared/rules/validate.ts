@@ -305,9 +305,9 @@ export function validateMeldShape(
 
   if (rank === "3") return "Threes cannot be laid.";
 
-  if (naturals.length < rules.minNaturals) {
-    return `A new lay needs at least ${rules.minNaturals} natural cards.`;
-  }
+  // A lay is three or more cards; with wilds in it the naturals may be as few
+  // as two, so long as they still outnumber the wilds below.
+  if (cards.length < 3) return "A lay needs at least three cards.";
   if (naturals.length + wilds.length > rules.maxMeldSize) {
     return `A lay cannot grow beyond ${rules.maxMeldSize} cards.`;
   }

@@ -19,7 +19,6 @@ export type NumericKnob =
   | "mixedCanasta"
   | "redThreeBonus"
   | "goingOutBonus"
-  | "minNaturals"
   | "maxMeldSize"
   | "canastaSize"
   | "decks";
@@ -34,7 +33,6 @@ const NUMERIC_ONLY: Record<Exclude<keyof GameRules, "redThreeDoubled" | "hideNam
   mixedCanasta: true,
   redThreeBonus: true,
   goingOutBonus: true,
-  minNaturals: true,
   maxMeldSize: true,
   canastaSize: true,
   decks: true,
@@ -52,7 +50,6 @@ export const DEFAULT_RULES: GameRules = {
   redThreeBonus: 100,
   redThreeDoubled: false,
   goingOutBonus: 100,
-  minNaturals: 3,
   maxMeldSize: 12,
   canastaSize: 7,
   decks: 2,
@@ -82,7 +79,6 @@ export const RULE_KNOBS: Knob[] = [
   { key: "mixedCanasta", label: "Further canasta", min: 0, max: 1000 },
   { key: "redThreeBonus", label: "Red three", min: 0, max: 500 },
   { key: "goingOutBonus", label: "Going out", min: 0, max: 500 },
-  { key: "minNaturals", label: "Naturals per meld", min: 2, max: 5 },
   { key: "maxMeldSize", label: "Meld size cap", min: 7, max: 15 },
   { key: "canastaSize", label: "Canasta size", min: 5, max: 9 },
   { key: "decks", label: "Decks", min: 2, max: 4 },

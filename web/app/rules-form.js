@@ -6,7 +6,7 @@ import { RULE_KNOBS, THRESHOLD_LIMITS, normalizeRules } from "../shared/rules/ru
 
 const GAME = /targetScore|handSize/;
 const BONUS = /Canasta|redThree|goingOut/;
-const SHAPE = /minNaturals|maxMeldSize|canastaSize/;
+const SHAPE = /maxMeldSize|canastaSize/;
 
 /**
  * Build number inputs for every knob inside `root`.

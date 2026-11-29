@@ -124,8 +124,9 @@ defaults, not a single official standard.
   jokers 50, red 3s 100.
 - **A lay** is a set or a run. You may lay either at any time.
 - **Sets** are three or more cards of one rank. **Wilds** are 2s and jokers; they
-  stand in for any card, and a lay must always hold **more natural cards than
-  wilds**.
+  stand in for any card. A lay is **three or more cards**, and the only wild rule
+  is that it holds **more natural cards than wilds** — so two aces and a 2 is a
+  legal lay (there is no separate count of naturals).
 - **Runs**: three or more cards of one suit in order, from 3 up to the king. A
   wild may sit anywhere — a gap in the middle or either end — so K-Joker-J is a
   legal run of J–K. When a run is laid its wilds are told which card they stand
@@ -141,11 +142,12 @@ defaults, not a single official standard.
   can cascade).
 - **Black 3s** cannot be laid; discarding one blocks the discard pile.
 - **Discard pile**: anyone may take it on their turn as long as no black 3 is on
-  top and the top card can be used with cards in hand or on their team's table.
+  top and the top card can be used with cards in hand (one card of its rank is
+  enough) or on their team's table.
 - **You must lay before discarding** after drawing from the stock — unless the
   hand contains nothing you can lay.
 - **Getting on the board**: the lays a team makes before opening must total 60
-  points (90 from 1000, 120 from 1500). The first lay needs at least 3 naturals.
+  points (90 from 1000, 120 from 1500). A single lay may be the whole opening.
 - **Canastas**: the team's first canasta scores 200, each further canasta 100,
   and a canasta with no wilds adds 100 (so a clean first canasta is 300).
 - **Going out** (playing your last card) adds 100 and needs at least one canasta

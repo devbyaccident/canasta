@@ -481,14 +481,12 @@ function renderRuleFacts(g) {
   };
   text("#rule-open", r.boardThresholds.join("/"));
   text("#rule-open-short", r.boardThresholds.join("/"));
-  text("#rule-naturals-short", r.minNaturals);
   text("#rule-canasta-short", r.canastaSize);
   text("#rule-clean-short", r.cleanCanasta);
   text("#rule-closing-short", r.closingCanasta);
   text("#rule-out-short", r.goingOutBonus);
   text("#rule-target-short", r.targetScore);
   text("#rule-red3-short", r.redThreeBonus);
-  text("#rule-naturals", r.minNaturals);
   text("#rule-canasta", r.canastaSize);
   text("#rule-clean", r.cleanCanasta);
   text("#rule-closing", r.closingCanasta);

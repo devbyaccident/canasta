@@ -111,8 +111,14 @@ test("deal gives 11 cards each and reveals red threes", () => {
 // Drawing
 // ---------------------------------------------------------------------------
 
-test("first turn cannot take the discard pile", () => {
-  assert.equal(act(newGame(), 0, { type: "draw-discard" }).ok, false);
+test("a fresh deal cannot take the discard pile without a matching card", () => {
+  const game = newGame();
+  // Keep the first player's hand off the pile's rank, so the take has to fail
+  // on the cards in hand rather than the first-turn flag.
+  const top = game.discard[game.discard.length - 1]!;
+  const rank = top.rank === "4" ? "9" : "4";
+  game.seats[0]!.hand = [card(`${rank}♠`), card(`${rank}♥`), card(`${rank}♦`), card("9♠")];
+  assert.equal(act(game, 0, { type: "draw-discard" }).ok, false);
 });
 
 test("discard pile pickup needs usable top cards", () => {
@@ -654,14 +660,15 @@ test("normalizeRules clamps bad input and reports each fix", () => {
     handSize: "abc",
     boardThresholds: [120, 60, 40],
     canastaSize: 0,
-    minNaturals: 99,
   });
   assert.equal(rules.targetScore, 10000);
   assert.equal(rules.handSize, DEFAULT_RULES.handSize);
   assert.deepEqual(rules.boardThresholds, [120, 120, 120]);
   assert.equal(rules.canastaSize, 5);
-  assert.equal(rules.minNaturals, 5);
-  assert.ok(notes.length >= 4);
+  assert.ok(notes.length >= 3);
+  // A room saved before this field existed simply ignores it.
+  const old = normalizeRules({ minNaturals: 99 } as any);
+  assert.equal((old.rules as any).minNaturals, undefined);
   // Empty input is exactly the house rules.
   assert.deepEqual(normalizeRules(undefined).rules, DEFAULT_RULES);
   assert.deepEqual(normalizeRules({}).rules, DEFAULT_RULES);
@@ -1664,4 +1671,50 @@ test("a stated wild leaves a hole the right card fills", () => {
   // The joker is the 10, so the king goes straight on above the queen.
   const king = act(opened.state!, 0, { type: "meld", meldId, rank: "10", cardIds: [card("K♠").id] });
   assert.equal(king.ok, true, king.error);
+});
+
+// ---------------------------------------------------------------------------
+// Opening lays: the rule is more naturals than wilds, not three naturals
+// ---------------------------------------------------------------------------
+
+test("two aces and a wild open a team: two naturals beat one wild", () => {
+  // 20 + 20 + 20 = 60, exactly the opening total.
+  const hand = [card("A♠"), card("A♥"), card("2♣"), card("9♠"), card("7♦")];
+  const game = meldTurn(hand);
+  give(game, 0, hand);
+  const r = act(game, 0, { type: "meld", meldId: null, rank: "A", cardIds: [card("A♠").id, card("A♥").id, card("2♣").id] });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.state!.teams[0]!.onBoard, true);
+  assert.equal(r.state!.teams[0]!.melds[0]!.cards.length, 3);
+});
+
+test("two naturals and a wild is the smallest legal lay", () => {
+  const hand = [card("9♠"), card("9♥"), card("2♣"), card("4♦")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  const r = act(game, 0, { type: "meld", meldId: null, rank: "9", cardIds: [card("9♠").id, card("9♥").id, card("2♣").id] });
+  assert.equal(r.ok, true, r.error);
+});
+
+test("a lay still needs three cards and still needs more naturals than wilds", () => {
+  const hand = [card("9♠"), card("9♥"), card("2♣"), card("2♦"), card("4♦")];
+  const game = runTurn(hand);
+  give(game, 0, hand);
+  // Two cards is not a lay, even with the team already on the board.
+  const two = act(game, 0, { type: "meld", meldId: null, rank: "9", cardIds: [card("9♠").id, card("9♥").id] });
+  assert.equal(two.ok, false);
+  assert.match(String(two.error), /three cards/i);
+  // One natural and two wilds is refused by the naturals-outnumber-wilds rule.
+  const wild = act(game, 0, { type: "meld", meldId: null, rank: "9", cardIds: [card("9♠").id, card("2♣").id, card("2♦").id] });
+  assert.equal(wild.ok, false);
+  assert.match(String(wild.error), /more natural/i);
+});
+
+test("one matching natural in hand can take the pile", () => {
+  const game = newGame();
+  startTurn(game, 0);
+  game.discard = [card("K♣")];
+  give(game, 0, [card("K♠"), card("4♥"), card("7♦"), card("9♣")]);
+  const res = act(game, 0, { type: "draw-discard" });
+  assert.equal(res.ok, true, res.error);
 });

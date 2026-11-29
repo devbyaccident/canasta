@@ -327,7 +327,9 @@ export function canUseTopCard(game: GameState, seat: number, top: Card): boolean
   if (team.melds.some((m) => takesRunCard(m, top))) return true;
   const player = game.seats[seat];
   if (!player) return false;
-  return countRank(player.hand, top.rank) >= game.rules.minNaturals;
+  // One matching natural in hand is enough to take the pile: the lay it helps
+  // make only has to be more naturals than wilds.
+  return countRank(player.hand, top.rank) >= 1;
 }
 
 /** Natural cards of `rank` plus the wilds available to pair with them. */
@@ -856,7 +858,7 @@ export function bestMove(
   const addRank = (rank: Rank, cards: Card[], meldId: string | null, wilds: Card[]): void => {
     if (!canMeldNow) return;
     const wildCount = wilds.length;
-    for (let n = cards.length; n >= Math.max(game.rules.minNaturals, wildCount + 1); n--) {
+    for (let n = cards.length; n >= wildCount + 1; n--) {
       const trial = [...cards.slice(0, n), ...wilds];
       candidates.push({ rank, meldId, cards: trial, score: trial.reduce((a, c) => a + cardValue(c), 0) });
     }
@@ -1029,7 +1031,7 @@ export function hasLegalMeld(game: GameState, seat: number): boolean {
     // is still a legal first step: the engine lets the same turn add more.
     for (const order of wildOrders) {
       for (let w = 0; w <= order.length; w++) {
-        for (let n = Math.min(cards.length, game.rules.maxMeldSize); n >= Math.max(game.rules.minNaturals, w + 1); n--) {
+        for (let n = Math.min(cards.length, game.rules.maxMeldSize); n >= w + 1; n--) {
           const ids = [...cards.slice(0, n).map((c) => c.id), ...order.slice(0, w).map((c) => c.id)];
           const res = applyAction(structuredClone(game), seat, { type: "meld", meldId: null, rank, cardIds: ids });
           if (res.ok) return true;

@@ -23,8 +23,6 @@ export interface GameRules {
   redThreeDoubled?: boolean;
   /** Bonus for going out. */
   goingOutBonus: number;
-  /** Naturals required at the bottom of a fresh meld. */
-  minNaturals: number;
   /** Most cards a single meld may hold. */
   maxMeldSize: number;
   /** Cards in a meld for it to count as a canasta. */
