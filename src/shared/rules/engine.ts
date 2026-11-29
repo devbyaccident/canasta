@@ -107,7 +107,6 @@ export function createGame(opts: NewGameOptions): GameState {
     redThrees: [],
     currentSeat: 0,
     stage: "mustDraw",
-    mustMeldAfterDraw: false,
     drewFromStock: false,
     meldedThisTurn: false,
     firstTurn: true,
@@ -248,7 +247,6 @@ function dealRound(game: GameState, seed: number, deck?: Card[]): void {
   game.stock = cards;
   game.currentSeat = 0;
   game.stage = "mustDraw";
-  game.mustMeldAfterDraw = false;
   game.drewFromStock = false;
   game.meldedThisTurn = false;
   game.firstTurn = true;
@@ -286,7 +284,6 @@ function appendLog(game: GameState, text: string): void {
 }
 
 function endTurn(game: GameState, lastAction: string): void {
-  game.mustMeldAfterDraw = false;
   game.drewFromStock = false;
   game.meldedThisTurn = false;
   game.firstTurn = false;
@@ -450,7 +447,6 @@ function drawStock(game: GameState, seat: number): string | null {
   player.hand = sortHand(player.hand);
   game.stage = "mustMeldOrDiscard";
   game.drewFromStock = true;
-  game.mustMeldAfterDraw = true;
   game.lastAction =
     reds > 0
       ? `Seat ${seat + 1} drew a red three${reds > 1 ? ` (${reds}x)` : ""} and drew again.`
@@ -481,7 +477,6 @@ function drawDiscard(game: GameState, seat: number): string | null {
   player.hand = sortHand([...player.hand, ...pile]);
   game.stage = "mustMeldOrDiscard";
   game.drewFromStock = false;
-  game.mustMeldAfterDraw = false;
   game.lastAction = `Seat ${seat + 1} took the discard pile (${pile.length} card${pile.length === 1 ? "" : "s"}).`;
   appendLog(game, game.lastAction);
   return null;
@@ -700,7 +695,6 @@ export function gameFromView(view: GameView, hand: Card[], seat: number): GameSt
     redThrees: [],
     currentSeat: seat,
     stage: "mustMeldOrDiscard",
-    mustMeldAfterDraw: view.mustMeldAfterDraw,
     drewFromStock: true,
     meldedThisTurn: false,
     seatTeams: view.seatTeams,
@@ -1076,9 +1070,6 @@ function doDiscard(game: GameState, seat: number, cardId: string): string | null
       return "You cannot discard your last card yet: your team needs a canasta before you can go out.";
     }
   }
-  if (game.drewFromStock && !game.meldedThisTurn && hasLegalMeld(game, seat)) {
-    return "After drawing from the stock you must lay cards (or add to a lay) before discarding.";
-  }
 
   player.hand = player.hand.filter((c) => c.id !== card.id);
   game.discard.push(card);
@@ -1086,7 +1077,6 @@ function doDiscard(game: GameState, seat: number, cardId: string): string | null
   game.discard = game.discard.slice(-40);
   game.discardSeats = game.discardSeats.slice(-40);
   game.pileTakenBy = null;
-  game.mustMeldAfterDraw = false;
 
   if (player.hand.length === 0) {
     return goOut(game, seat);
@@ -1108,9 +1098,6 @@ function passTurn(game: GameState, seat: number): string | null {
   const team = teamOf(game, seat);
   if (team.melds.some((m) => m.canasta)) {
     return "Your team has a canasta — discard the last card to go out.";
-  }
-  if (game.drewFromStock && !game.meldedThisTurn && hasLegalMeld(game, seat)) {
-    return "You must lay cards before passing.";
   }
   endTurn(game, `Seat ${seat + 1} had to keep ${cardLabel(player.hand[0]!)}.`);
   return null;
@@ -1241,7 +1228,6 @@ function endRound(game: GameState, wentOutSeat: number | null): void {
   game.scores = result.scores;
   game.drewFromStock = false;
   game.meldedThisTurn = false;
-  game.mustMeldAfterDraw = false;
 
   const winner = game.teams.find((t) => t.score >= game.rules.targetScore);
   if (winner) {

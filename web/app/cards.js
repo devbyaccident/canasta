@@ -77,6 +77,9 @@ export function cardEl(card, opts = {}) {
   const glyph = SUIT_GLYPH[card.suit] ?? "";
   const red = !isJoker && (card.suit === "H" || card.suit === "D");
   if (red) el.classList.add("red");
+  // The suit class lets the player's colour choice reach every glyph on the
+  // card (corners, pips, portraits) in one place.
+  if (!isJoker && card.suit) el.classList.add(`suit-${card.suit}`);
   if (isJoker || card.rank === "2") el.classList.add("wild");
 
   const face = document.createElement("span");

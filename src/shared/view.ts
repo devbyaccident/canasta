@@ -105,7 +105,6 @@ export function buildGameView(game: GameState, viewer: number | null = null): Ga
     currentSeat: game.currentSeat,
     stage: game.stage,
     pendingRedThreeDraw: 0,
-    mustMeldAfterDraw: game.mustMeldAfterDraw,
     seatCounts: game.seats.map((s) => (s ? s.hand.length + s.heldWilds.length : 0)),
     melds,
     meldValues: game.teams.map((t) => t.meldValue),

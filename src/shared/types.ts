@@ -167,7 +167,6 @@ export interface GameState {
    * True when the current player drew from the stock this turn and therefore
    * must place a meld before discarding.
    */
-  mustMeldAfterDraw: boolean;
   /** True while this is the round's first turn: nobody may pick up the pile yet. */
   firstTurn: boolean;
   /** True once the current player has taken a card from the stock this turn. */
@@ -308,7 +307,6 @@ export interface GameView {
   currentSeat: number;
   stage: TurnStage;
   pendingRedThreeDraw: number;
-  mustMeldAfterDraw: boolean;
   /** Per-seat hand counts and foot. */
   seatCounts: Array<number>;
   /** Public melds per team. */

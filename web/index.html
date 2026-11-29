@@ -12,6 +12,7 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon.svg" />
     <link rel="stylesheet" href="/styles/app.css" />
+    <link rel="stylesheet" href="/styles/table.css" />
   </head>
   <body>
     <main class="wrap">
@@ -57,6 +58,10 @@
               <span>Best move button <small class="hint">Shows a suggested turn you can review before playing it. Off by default.</small></span>
               <input type="checkbox" id="pref-best-move" />
             </label>
+            <div class="pref-group">
+              <span>Card suit colours <small class="hint">How spades, hearts, diamonds and clubs are drawn on every card in this browser.</small></span>
+              <div id="pref-card-colours" class="colour-choices" role="radiogroup" aria-label="Card suit colours"></div>
+            </div>
           </div>
         </details>
 

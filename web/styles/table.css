@@ -12,6 +12,9 @@
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  /* A long log line must never stretch the page sideways. */
+  min-width: 0;
+  overflow: hidden;
   padding: 10px 12px;
   font-size: 0.8rem;
   color: var(--muted);
@@ -238,6 +241,9 @@
 .card {
   background: var(--card-bg);
   color: var(--card-ink);
+  /* One font that draws all four suits as clearly different shapes. Thin
+     system fallbacks are what make clubs and spades look alike. */
+  font-family: "Noto Sans Symbols 2", "DejaVu Sans", "Segoe UI Symbol", system-ui, sans-serif;
   display: block;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
   min-height: 0;
@@ -248,6 +254,114 @@
 .card.red {
   color: var(--red);
 }
+
+/* Suit colours ---------------------------------------------------------
+   The player picks one of these in Preferences; the class lands on <html>
+   so it covers the table, the lobby preview and every generated card. */
+
+/* Classic: the paper deck's red and black. */
+:root.suit-colours-classic {
+  --suit-S: var(--card-ink);
+  --suit-H: var(--red);
+  --suit-D: var(--red);
+  --suit-C: var(--card-ink);
+}
+
+/* Four-colour: the standard playing-card-deck mapping. */
+:root.suit-colours-four {
+  --suit-S: #16161a;
+  --suit-H: #c0323a;
+  --suit-D: #1f5fbf;
+  --suit-C: #16794a;
+}
+
+/* High contrast: deeper inks that still separate at a glance. */
+:root.suit-colours-contrast {
+  --suit-S: #000;
+  --suit-H: #b3121c;
+  --suit-D: #1148a8;
+  --suit-C: #0b6b3a;
+}
+
+:root:not(.suit-colours-classic):not(.suit-colours-four):not(.suit-colours-contrast) {
+  --suit-S: var(--card-ink);
+  --suit-H: var(--red);
+  --suit-D: var(--red);
+  --suit-C: var(--card-ink);
+}
+
+/* Any element carrying a suit class (a whole card or one preview pip). */
+.suit-S { color: var(--suit-S); }
+.suit-H { color: var(--suit-H); }
+.suit-D { color: var(--suit-D); }
+.suit-C { color: var(--suit-C); }
+
+/* The preference picker: one row per palette, each with its four-suit preview. */
+.pref-group {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  margin-top: 8px;
+}
+
+.pref-group > span {
+  display: block;
+  font-weight: 600;
+}
+
+.pref-group .hint {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+}
+
+.colour-choices {
+  display: grid;
+  gap: 6px;
+}
+
+.colour-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+}
+
+.colour-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: rgba(242, 181, 68, 0.12);
+}
+
+.colour-choice input {
+  accent-color: var(--accent);
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+.colour-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* The preference picker's four-pip preview. */
+.colour-preview {
+  display: inline-flex;
+  gap: 2px;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+/* Every suit glyph on a card is bold, so a small card still reads. */
+.card .pip,
+.card .court-suit,
+.card .portrait.ace { font-weight: 700; }
 
 /* Face -------------------------------------------------------------- */
 
@@ -265,16 +379,19 @@
   display: grid;
   justify-items: center;
   line-height: 0.9;
-  font-size: 0.72rem;
+  font-size: 0.78rem;
+  line-height: 0.95;
   z-index: 2;
 }
 
 .card .corner .cr {
-  font-size: 0.8em;
+  font-size: 0.85em;
 }
 
+/* The suit glyph is the thing players read first, so it is big and bold. */
 .card .corner .cs {
-  font-size: 0.85em;
+  font-size: 1.1em;
+  font-weight: 700;
 }
 
 .card .corner.back {
@@ -310,7 +427,7 @@
 }
 
 .card .portrait.ace {
-  font-size: 1.9rem;
+  font-size: 2.2rem;
   opacity: 0.92;
 }
 
@@ -320,7 +437,7 @@
   border-radius: 3px;
   opacity: 0.75;
   gap: 0;
-  font-size: 1.05rem;
+  font-size: 1.25rem;
 }
 
 .court-rank,
@@ -343,7 +460,7 @@
 }
 
 .card .face.joker .suit {
-  font-size: 1.1rem;
+  font-size: 1.35rem;
 }
 
 /* Smaller faces (meld cards, review sheets). */
@@ -354,9 +471,14 @@
 }
 
 .card.small .corner {
-  font-size: 0.6rem;
+  font-size: 0.62rem;
   top: 1px;
   left: 2px;
+}
+
+/* On the tiny table cards the suit alone carries the colour, so it grows. */
+.card.small .corner .cs {
+  font-size: 1.15em;
 }
 
 .card.small .corner.back {
@@ -373,7 +495,7 @@
 }
 
 .card.small .portrait.ace {
-  font-size: 1.1rem;
+  font-size: 1.3rem;
 }
 
 .card.small .portrait.court {
@@ -548,8 +670,14 @@
     gap: 8px;
     padding: 8px 10px;
   }
+  /* The log takes what the round label and the 44px buttons leave, and never
+     more: it must also be allowed to be narrower than its text, and the bar
+     itself may not be pushed wider than the screen by the log's text. */
   .table-bar .log {
-    max-width: 46vw;
+    max-width: none;
+    flex: 1 1 0;
+    min-width: 0;
+    width: 0;
   }
   .table {
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom));

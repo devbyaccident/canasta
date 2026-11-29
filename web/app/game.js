@@ -2,11 +2,11 @@ import { toast, clearToken } from "./net.js";
 import { onState, socket } from "./session.js";
 import { cardEl, cardBack, rankText, describe, sortHand, seatName, runLabel, RUN_RANK_ORDER } from "./cards.js";
 import { enablePush, registerServiceWorker } from "./push.js";
-import { applyAction, bestMove, gameFromView, hasLegalMeld } from "../shared/rules/engine.js";
+import { applyAction, bestMove, gameFromView } from "../shared/rules/engine.js";
 import { takesRunCard } from "../shared/rules/run-slots.js";
 import { boardThreshold, sortRun } from "../shared/rules/validate.js";
 import { installDrag, installDragStyles } from "./drag.js";
-import { loadPrefs } from "./rules.js";
+import { applyCardColours, loadPrefs, savePrefs, CARD_COLOURS } from "./rules.js";
 
 const params = new URLSearchParams(location.search);
 const roomCode = (params.get("room") || "").toUpperCase();
@@ -93,6 +93,10 @@ function room() {
 
 function boot() {
   void registerServiceWorker();
+  // Colour choice first, before any card is drawn, so nothing flashes.
+  const prefs = loadPrefs();
+  applyCardColours(prefs.cardColours);
+  mountColourChoice(prefs);
   // Resume on every (re)connect, not just the first: a phone that sleeps for
   // ten minutes comes back with a fresh socket and needs its seat again.
   net.onOpen(() => {
@@ -225,6 +229,51 @@ function announceTurn(previous, current) {
 // Rendering
 // ---------------------------------------------------------------------------
 
+/** Radio buttons for the suit palette, mirrored from the lobby's preference. */
+function mountColourChoice(prefs) {
+  const box = $("#table-card-colours");
+  if (!box) return;
+  box.replaceChildren();
+  for (const choice of CARD_COLOURS) {
+    const label = document.createElement("label");
+    label.className = "colour-choice";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "table-card-colours";
+    radio.value = choice.key;
+    radio.checked = choice.key === prefs.cardColours;
+    radio.addEventListener("change", () => {
+      prefs.cardColours = choice.key;
+      savePrefs(prefs);
+      applyCardColours(choice.key);
+    });
+    const preview = document.createElement("span");
+    preview.className = "colour-preview";
+    for (const [suit, glyph] of [["S", "\u2660"], ["H", "\u2665"], ["D", "\u2666"], ["C", "\u2663"]]) {
+      const pip = document.createElement("span");
+      pip.className = `suit-${suit}`;
+      pip.textContent = glyph;
+      preview.append(pip);
+    }
+    const name = document.createElement("strong");
+    name.textContent = choice.label;
+    label.append(radio, preview, name);
+    box.append(label);
+  }
+}
+
+/** Lay cards if you like, then discard: the discard is always available. */
+function canDiscard() {
+  // The view redacts whose turn it is for the other players, so a state seen
+  // here is always this player's own; the stage alone tells the story.
+  const g = game();
+  if (!g || g.phase !== "playing") return false;
+  if (g.stage === "mustMeldOrDiscard") return true;
+  // A seat looking at its own turn may hold a view that kept "mustDraw"
+  // while a pickup already happened; the server is the judge either way.
+  return g.stage === "mustDraw" && g.discardPickupAllowed === false;
+}
+
 function render() {
   const g = game();
   const mySeat = me()?.seat ?? null;
@@ -330,7 +379,9 @@ function render() {
     newMeld.addEventListener("click", () => beginMeld(null));
     const discard = button("Discard");
     discard.id = "discard-sel";
-    discard.disabled = state.selected.size !== 1 || !canDiscard();
+    // Whether a discard is open is all this button asks; there is no lay it
+    // has to wait for. Decided before any dry-run so the flag is the live one.
+    discard.disabled = canDiscard() !== true;
     discard.addEventListener("click", () => {
       const [id] = [...state.selected];
       send({ type: "discard", cardId: id });
@@ -418,10 +469,6 @@ function render() {
       hint.className = "hint";
       if (state.selected.size > 0) {
         hint.textContent = "Tap a lay on the table to add these cards to it, or lay them as new cards with Lay cards.";
-      } else if (canDiscard() && g.mustMeldAfterDraw) {
-        hint.textContent = "Nothing to lay in this hand — discard one card.";
-      } else if (!canDiscard() && g.mustMeldAfterDraw) {
-        hint.textContent = "You drew from the stock: lay cards before discarding.";
       } else {
         hint.textContent = "Tap a lay on the table to add to it, or Lay cards. Then discard.";
       }
@@ -1038,20 +1085,6 @@ function selectedValue(cards = selectedCards()) {
   return cards.reduce((sum, c) => sum + cardValue(c), 0);
 }
 
-/**
- * Whether the server would accept any meld from this hand. Built from the
- * view with full team scores, then handed to the real engine rules so the
- * client's "can I discard?" answer never disagrees with the server.
- */
-function handHasLegalMeld() {
-  const g = game();
-  const my = me();
-  if (!g || !my) {
-    return false;
-  }
-  return hasLegalMeld(gameFromView(g, my.hand, my.seat), my.seat);
-}
-
 /** The game the player can see, rebuilt into a state the engine can dry-run. */
 function playableState() {
   const g = game();
@@ -1059,20 +1092,6 @@ function playableState() {
   return g && my ? gameFromView(g, my.hand, my.seat) : null;
 }
 
-/** After a stock draw the player must meld first when anything can be melded. */
-function needMeld() {
-  const g = game();
-  return !!g?.mustMeldAfterDraw && !canDiscard();
-}
-
-function canDiscard() {
-  const g = game();
-  if (!g) return false;
-  if (!g.mustMeldAfterDraw) return true;
-  // The server also waives the rule when the hand holds no legal meld at all;
-  // without that check the button would stay dead on such hands.
-  return !handHasLegalMeld();
-}
 
 function beginMeld() {
   state.mode = "new-meld";

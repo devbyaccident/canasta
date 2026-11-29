@@ -166,22 +166,21 @@ test("black three on top blocks the pile", () => {
   assert.equal(act(game, 0, { type: "draw-stock" }).ok, true);
 });
 
-test("must meld before discarding after a stock draw", () => {
+test("you may discard straight after a stock draw, even holding a lay", () => {
   const game = newGame();
   startTurn(game, 0);
-  // Aces are 20 each, so three of them can be melded (Kings are only 15).
+  // Aces are 20 each, so three of them can be laid — laying it is optional.
   give(game, 0, [card("A♠"), card("A♥"), card("A♦"), card("A♣"), card("5♠")]);
   const drawn = act(game, 0, { type: "draw-stock" });
   assert.equal(drawn.ok, true, drawn.error);
   const res = act(drawn.state!, 0, { type: "discard", cardId: "5S#1" });
-  assert.equal(res.ok, false);
-  assert.match(res.error!, /lay cards/i);
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.state!.currentSeat, 1);
 });
 
-test("a hand with no legal meld is allowed to discard", () => {
+test("a hand with no legal lay can discard", () => {
   const game = newGame();
   startTurn(game, 0);
-  // No pair or triple anywhere: nothing can be melded.
   give(game, 0, [card("K♠"), card("9♥"), card("6♦"), card("4♣"), card("8♠")]);
   const drawn = act(game, 0, { type: "draw-stock" });
   assert.equal(drawn.ok, true, drawn.error);
@@ -189,7 +188,7 @@ test("a hand with no legal meld is allowed to discard", () => {
   assert.equal(res.ok, true, res.error);
 });
 
-test("adding to an existing meld satisfies the must-meld rule", () => {
+test("laying then discarding still works in one turn", () => {
   const game = newGame();
   startTurn(game, 0);
   give(game, 0, [card("A♠"), card("A♥"), card("A♦"), card("A♣"), card("5♠")]);
@@ -202,6 +201,17 @@ test("adding to an existing meld satisfies the must-meld rule", () => {
   assert.equal(r.ok, true, r.error);
   r = act(r.state!, 0, { type: "discard", cardId: "5S#1" });
   assert.equal(r.ok, true, r.error);
+  assert.equal(r.state!.teams[0]!.melds[0]!.cards.length, 4);
+});
+
+test("the last card still needs a team canasta to be discarded", () => {
+  const game = newGame();
+  startTurn(game, 0);
+  game.stage = "mustMeldOrDiscard";
+  give(game, 0, [card("5♠")]);
+  const res = act(game, 0, { type: "discard", cardId: "5S#1" });
+  assert.equal(res.ok, false);
+  assert.match(String(res.error), /canasta/i);
 });
 
 // ---------------------------------------------------------------------------
@@ -245,7 +255,7 @@ test("bestMove works on a redacted view through gameFromView", () => {
   const view = {
     roundId: game.roundId, phase: "playing", round: 1,
     currentSeat: 0, stage: "mustMeldOrDiscard", pendingRedThreeDraw: 0,
-    mustMeldAfterDraw: true, seatCounts: [5, 11],
+    seatCounts: [5, 11],
     melds: [[] as never[], [] as never[]], meldValues: [0, 0], teamScores: [0, 0],
     onBoard: [true, false], discardTop: null, discardCount: 0, stockCount: 10,
     redThrees: [], firstTurn: false, discardPickupAllowed: true, lastAction: "",
@@ -586,7 +596,6 @@ test("rules: a lower target ends the game sooner", () => {
     } as never);
     game.currentSeat = 0;
     game.stage = "mustMeldOrDiscard";
-    game.mustMeldAfterDraw = true;
     const res = applyAction(game, 0, { type: "go-out" });
     assert.equal(res.ok, true, res.error);
     return res.state!.phase;

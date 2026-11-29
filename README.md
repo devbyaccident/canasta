@@ -144,8 +144,9 @@ defaults, not a single official standard.
 - **Discard pile**: anyone may take it on their turn as long as no black 3 is on
   top and the top card can be used with cards in hand (one card of its rank is
   enough) or on their team's table.
-- **You must lay before discarding** after drawing from the stock — unless the
-  hand contains nothing you can lay.
+- **The discard ends your turn** whenever you are done laying: laying is always
+  optional. The one exception is your last card, which you can only discard when
+  your team has a canasta (that is how you go out).
 - **Getting on the board**: the lays a team makes before opening must total 60
   points (90 from 1000, 120 from 1500). A single lay may be the whole opening.
 - **Canastas**: the team's first canasta scores 200, each further canasta 100,

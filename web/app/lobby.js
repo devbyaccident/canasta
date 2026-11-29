@@ -1,7 +1,7 @@
 import { savedName, saveName, savedToken, clearToken, toast } from "./net.js";
 import { onState, socket } from "./session.js";
 import { enablePush, registerServiceWorker, showInstallHint } from "./push.js";
-import { loadRules, saveRules, loadPrefs, savePrefs, DEFAULT_RULES } from "./rules.js";
+import { loadRules, saveRules, loadPrefs, savePrefs, applyCardColours, CARD_COLOURS, DEFAULT_RULES } from "./rules.js";
 import { mountRuleFields, describeRules } from "./rules-form.js";
 
 const params = new URLSearchParams(location.search);
@@ -17,13 +17,57 @@ let createForm = null;
 let lobbyForm = null;
 let lobbyRulesSignature = "";
 
+/** Radio buttons for the suit palette, with a live preview of four cards. */
+function mountColourChoice(prefs) {
+  const box = $("#pref-card-colours");
+  if (!box) return;
+  box.replaceChildren();
+  for (const choice of CARD_COLOURS) {
+    const label = document.createElement("label");
+    label.className = "colour-choice";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "card-colours";
+    radio.value = choice.key;
+    radio.checked = choice.key === prefs.cardColours;
+    radio.addEventListener("change", () => {
+      prefs.cardColours = choice.key;
+      savePrefs(prefs);
+      applyCardColours(choice.key);
+    });
+    const preview = document.createElement("span");
+    preview.className = "colour-preview";
+    for (const [suit, glyph] of [["S", "\u2660"], ["H", "\u2665"], ["D", "\u2666"], ["C", "\u2663"]]) {
+      const pip = document.createElement("span");
+      pip.className = `suit-${suit}`;
+      pip.textContent = glyph;
+      preview.append(pip);
+    }
+    const text = document.createElement("span");
+    text.className = "colour-text";
+    const name = document.createElement("strong");
+    name.textContent = choice.label;
+    const hint = document.createElement("small");
+    hint.className = "hint";
+    hint.textContent = choice.hint;
+    text.append(name, hint);
+    label.append(radio, preview, text);
+    box.append(label);
+  }
+}
+
 function boot() {
   $("#name").value = savedName();
   createForm = mountRuleFields($("#rules-fields"), loadRules());
   const prefs = loadPrefs();
+  applyCardColours(prefs.cardColours);
   const bestSwitch = $("#pref-best-move");
   bestSwitch.checked = prefs.bestMove;
-  bestSwitch.addEventListener("change", () => savePrefs({ bestMove: bestSwitch.checked }));
+  bestSwitch.addEventListener("change", () => {
+    prefs.bestMove = bestSwitch.checked;
+    savePrefs(prefs);
+  });
+  mountColourChoice(prefs);
   if (inviteCode) {
     $("#code").value = inviteCode;
   }
