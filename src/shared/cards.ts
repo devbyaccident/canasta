@@ -138,6 +138,18 @@ export function rankLabel(rank: Rank): string {
   return rank === "JOKER" ? "Joker" : rank;
 }
 
+const RANK_WORD: Record<string, string> = {
+  A: "ace", K: "king", Q: "queen", J: "jack",
+};
+
+/** "ace", "aces", "queen", "queens": a rank in prose, for messages. */
+export function rankPlural(rank: Rank): string {
+  const word = RANK_WORD[rank] ?? rankLabel(rank).toLowerCase();
+  // ("six" would want "sixes", but numbers the table never uses: ranks 4–10
+  // are digits, so this only ever adds an s to a word.)
+  return word.endsWith("s") ? word : `${word}s`;
+}
+
 export function cardLabel(card: Card): string {
   if (card.rank === "JOKER") return "Joker";
   const suit = { S: "♠", H: "♥", D: "♦", C: "♣" }[card.suit as Suit];
