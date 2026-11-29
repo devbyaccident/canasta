@@ -1,15 +1,14 @@
 // Server-side bot seats. A seat left empty when the host starts short-handed
-// becomes a bot: it plays only during its own turn, never picks up the pile
-// (it cannot see it is useful without knowing the top card's suit, which it
-// can see, so it keeps this deliberately simple), and exists so the whole
-// turn loop can be exercised without four phones.
+// becomes a bot: it plays only during its own turn, claims the pile only when
+// a play of its top card pays for it, and exists so the whole turn loop can be
+// exercised without four phones.
 //
 // Bots act by handing actions to the same `applyAction` the server uses for
 // real players, so they cannot make a move a human could not.
 
 import { isBlackThree, isRedThree, isWild } from "../shared/cards.ts";
 import type { Card, ClientAction, GameState } from "../shared/types.ts";
-import { applyAction, bestMove, canPickUpDiscard, hasLegalMeld, wildSwaps } from "../shared/rules/engine.ts";
+import { applyAction, bestMove, canPickUpDiscard, claimedTopCard, hasLegalMeld, topCardLays, wildSwaps } from "../shared/rules/engine.ts";
 
 /** Cheapest card that may safely be thrown away: wilds and points kept. */
 function discardPick(game: GameState, seat: number): string | null {
@@ -43,22 +42,14 @@ export function botAction(game: GameState, seat: number): ClientAction | null {
     if (red && game.teams[game.seatTeams[seat] ?? 0]?.onBoard) {
       return { type: "play-red-three", cardId: red.id };
     }
-    // A claimed pile only arrives when the top card is laid with it. The bot
-    // only claims piles it can pay for, so prefer that lay; if none is found
-    // the turn ends in a discard and the pile simply goes back.
+    // A claimed pile only arrives when the top card is played with it. The
+    // bot only claims piles it can pay for, so take the largest such play; if
+    // none is left (the hand changed under it) the discard sends the pile back.
     if (game.pileTakenBy === seat) {
-      const pay = bestMove(game, seat);
-      if (pay?.kind === "meld") {
-        return {
-          type: "meld",
-          meldId: pay.meldId,
-          rank: pay.rank,
-          cardIds: pay.cardIds,
-          ...(pay.meldId === null && pay.plan?.[0]?.shape === "run"
-            ? { shape: "run" as const, startSuit: pay.plan[0].startSuit }
-            : {}),
-        };
-      }
+      const top = claimedTopCard(game);
+      const plays = top ? topCardLays(game, seat, top) : [];
+      const pay = plays.find((p) => p.type !== "play-red-three");
+      if (pay) return pay;
     }
     // A wild swap is a legal meld: it pays a wild back into hand. Take one
     // before discarding, or the meld-before-discard rule would stall.

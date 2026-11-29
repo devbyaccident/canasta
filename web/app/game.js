@@ -2,7 +2,7 @@ import { toast, clearToken } from "./net.js";
 import { onState, socket } from "./session.js";
 import { cardEl, cardBack, rankText, describe, sortHand, seatName, runLabel, RUN_RANK_ORDER } from "./cards.js";
 import { enablePush, registerServiceWorker } from "./push.js";
-import { applyAction, bestMove, gameFromView } from "../shared/rules/engine.js";
+import { applyAction, bestMove, gameFromView, pileTakeCount, topCardLays } from "../shared/rules/engine.js";
 import { takesRunCard } from "../shared/rules/run-slots.js";
 import { boardThreshold, sortRun } from "../shared/rules/validate.js";
 import { installDrag, installDragStyles } from "./drag.js";
@@ -13,6 +13,13 @@ const roomCode = (params.get("room") || "").toUpperCase();
 
 const $ = (sel) => document.querySelector(sel);
 const net = socket();
+/**
+ * The id the pile's claimed top card is shown under in the hand strip. The
+ * card is not in the hand yet, so it carries a placeholder id: the play it is
+ * part of carries the card's real id, which the card's dataset keeps.
+ */
+const BLANK = "__pile__";
+const isPileCard = (card) => card?.id === BLANK;
 
 const state = {
   app: null,
@@ -32,6 +39,11 @@ const state = {
   order: [],
   /** Runs: the rank each selected wild stands for, keyed by card id. */
   runWilds: {},
+  /**
+   * Set the moment this player claims the pile, so the strip shows its top
+   * card during the round trip. After that the view supplies the card.
+   */
+  pileCard: null,
 };
 
 // ---------------------------------------------------------------------------
@@ -87,6 +99,12 @@ function room() {
   return state.app?.view.room ?? null;
 }
 
+/** True when this player has claimed the pile and still owes its play. */
+function holdsClaim(view = state.app?.view) {
+  const g = view?.game;
+  return !!g && g.pileTakenBy !== null && g.currentSeat === view?.me?.seat;
+}
+
 // ---------------------------------------------------------------------------
 // Networking
 // ---------------------------------------------------------------------------
@@ -139,6 +157,13 @@ onState((msg) => {
       state.mode = "idle";
       state.targetMeldId = null;
     }
+    if (!holdsClaim(msg.view)) {
+      // The pile went back (a discard, a pass, or someone else's turn): its
+      // top card was never this player's to keep.
+      state.pileCard = null;
+      state.selected.delete(BLANK);
+      delete state.runWilds[BLANK];
+    }
   }
   if (msg.view.room.phase === "lobby") {
     location.replace("/");
@@ -149,7 +174,7 @@ onState((msg) => {
   if (!seenRules) {
     seenRules = true;
     localStorage.setItem("canasta.seenRules", "1");
-    toast("Your turn — tap the stock or the pile, lay if you can, then discard.");
+    toast("Your turn — tap the stock or the pile, play cards if you can, then discard.");
   }
 });
 
@@ -158,7 +183,16 @@ function send(action) {
 }
 
 // Debug hook for browser tests: lets a test inspect the live engine copy.
-globalThis.__canasta = { game: () => game(), me, view: () => state.app?.view ?? null };
+globalThis.__canasta = {
+  game: () => game(),
+  me,
+  view: () => state.app?.view ?? null,
+  // Browser tests patch the view and ask for a redraw through this.
+  render,
+  // ...and this, through the same door a click uses, so a faked click sends
+  // exactly what a player's click would.
+  send,
+};
 
 // ---------------------------------------------------------------------------
 // Turn alerting (in-tab; Web Push covers the closed-tab case)
@@ -301,18 +335,18 @@ function render() {
   discardBtn.innerHTML = "";
   if (g.discardTop) discardBtn.append(cardEl(g.discardTop));
   else discardBtn.append(cardBack());
-  // Always tappable: it takes the pile when the rules allow, and otherwise
-  // opens the pile so every player can see what was thrown.
+  // The pile can be taken only on this player's own draw, and only when a
+  // play of its top card exists to pay for it: `takeable()` is both.
+  const canTake = mustDraw && takeable();
+  // Tapping always opens the pile, so every player can see what was thrown.
   discardBtn.disabled = !playing;
-  discardBtn.classList.toggle("highlight", myTurn && g.stage === "mustDraw" && g.discardPickupAllowed);
+  discardBtn.classList.toggle("highlight", canTake);
   $("#discard-count").textContent = g.discardCount
     ? `${g.discardCount} on the pile — tap to see`
     : "Pile empty";
   discardBtn.setAttribute(
     "aria-label",
-    myTurn && g.stage === "mustDraw" && g.discardPickupAllowed
-      ? "Claim the discard pile"
-      : "See the cards on the discard pile",
+    canTake ? "See the pile and play its top card to take it" : "See the cards on the discard pile",
   );
 
   // Melds.
@@ -321,6 +355,10 @@ function render() {
   // Hand.
   renderHand(g, mySeat);
 
+  // A claimed pile opens on its own play when nobody has started one (this is
+  // a one-shot: it only fires when the editor is closed and nothing is picked).
+  offerPilePlay(g, mySeat);
+
   // Controls.
   const controls = $("#controls");
   controls.innerHTML = "";
@@ -328,9 +366,12 @@ function render() {
     const help = document.createElement("p");
     help.className = "hint";
     const claim = g.discardTop;
-    help.textContent = g.discardPickupAllowed
-      ? `Tap the discard pile to claim it with the ${describe(claim)}, or the stock to draw.`
-      : "Tap the stock to draw.";
+    // Only promise a play of the top card when one actually exists.
+    help.textContent = takeable()
+      ? `Tap the discard pile to play its ${describe(claim)} and take the rest, or tap the stock to draw.`
+      : g.discardPickupAllowed
+        ? "The pile needs a play of its top card to come over, and you have none: tap the stock to draw."
+        : "Tap the stock to draw.";
     controls.append(help);
   } else if (myTurn && g.stage === "mustMeldOrDiscard") {
     // A claimed pile is on loan: the hint says what pays for it, and what
@@ -338,15 +379,28 @@ function render() {
     if (g.pileTakenBy === mySeat && g.pileClaimTop) {
       const hint = document.createElement("p");
       hint.className = "hint";
-      hint.textContent = `Lay the ${describe(g.pileClaimTop)} with the pile to take the rest of it — or discard, and the pile goes back.`;
+      hint.textContent = `Play the ${describe(g.pileClaimTop)} to take the rest of the pile — or discard, and the pile goes back.`;
       controls.append(hint);
     }
     // A hint, not a rule: only appear for players who asked for it.
     const best = button("Best move");
     best.addEventListener("click", () => {
       const seat = me().seat;
-      const start = playableState();
-      const move = start ? bestMove(start, seat) : null;
+      let start = playableState();
+      let move = start ? bestMove(start, seat) : null;
+      // A pile claim has to be played before the rest of the turn can be
+      // planned: taking it is the first step, and the plan follows it.
+      let claim = move?.kind === "meld" ? move.claim ?? null : null;
+      if (claim && !canTakePile(game())) claim = null;
+      if (claim) {
+        const claimed = applyAction(start, seat, { type: "draw-discard" });
+        if (claimed.ok) {
+          start = claimed.state;
+          move = bestMove(start, seat);
+        } else {
+          move = null;
+        }
+      }
       if (!move) {
         toast("No legal move found.");
         return;
@@ -376,15 +430,15 @@ function render() {
       } else if (g.phase === "playing") {
         const pick = bestMove(g, seat);
         if (pick?.kind !== "discard") {
-          toast("Lay ready — finish the turn with a discard.");
+          toast("Cards ready — finish the turn with a discard.");
           return;
         }
         discard = pick.cardId;
       }
-      openBestMove(start, seat, plan, discard);
+      openBestMove(start, seat, plan, discard, claim);
     });
     // Lays go on the table by tapping them; this button is only for new lays.
-    const newMeld = button("Lay cards", true);
+    const newMeld = button("Play cards", true);
     newMeld.addEventListener("click", () => beginMeld(null));
     const discard = button("Discard");
     discard.id = "discard-sel";
@@ -406,11 +460,11 @@ function render() {
       if (shape === "run") {
         const suit = runShapeSuit();
         label.textContent = suit
-          ? `Laying a run ${runLabel(selectedNaturals())} — ${selectedValue()} points`
-          : `Laying a run — ${selectedValue()} points`;
+          ? `Playing a run ${runLabel(selectedNaturals())} — ${selectedValue()} points`
+          : `Playing a run — ${selectedValue()} points`;
       } else {
         const rank = guessedRank();
-        label.textContent = `Laying ${rank ? `${rankText(rank)}s` : "…"} — ${selectedValue()} points`;
+        label.textContent = `Playing ${rank ? `${rankText(rank)}s` : "…"} — ${selectedValue()} points`;
       }
       head.append(label);
       // A run's wilds need a place. Each one starts on the next free rank and
@@ -433,10 +487,10 @@ function render() {
         }
         head.append(shapes);
       }
-      const go = button(state.draft.length ? `Lay all ${state.draft.length + 1}` : "Lay cards", true);
+      const go = button(state.draft.length ? `Play all ${state.draft.length + 1}` : "Play cards", true);
       go.disabled = shape === "run" ? !runShapeSuit() : !guessedRank();
       go.addEventListener("click", confirmMeld);
-      const more = button("Add another lay");
+      const more = button("Add another play");
       more.disabled = !guessedRank();
       more.addEventListener("click", addAnotherLay);
       const cancel = button("Cancel");
@@ -477,9 +531,9 @@ function render() {
       const hint = document.createElement("p");
       hint.className = "hint";
       if (state.selected.size > 0) {
-        hint.textContent = "Tap a lay on the table to add these cards to it, or lay them as new cards with Lay cards.";
+        hint.textContent = "Tap a play on the table to add these cards to it, or play them as new cards with Play cards.";
       } else {
-        hint.textContent = "Tap a lay on the table to add to it, or Lay cards. Then discard.";
+        hint.textContent = "Tap a play on the table to add to it, or Play cards. Then discard.";
       }
       controls.append(hint);
     }
@@ -501,6 +555,11 @@ function render() {
   }
 
   renderRoundOver(g);
+
+  // The pile sheet is a list of the table's pile: if it is open when a new
+  // state arrives (someone across the table discards, or the pile is taken),
+  // it has to show the pile as it is now, not as it was when it was opened.
+  if (!$("#discard-sheet").hidden) openPile();
 }
 
 function notifyButton() {
@@ -600,7 +659,7 @@ function renderMelds(g, mySeat) {
     if (melds.length === 0) {
       const none = document.createElement("span");
       none.className = "no-melds";
-      none.textContent = "Nothing laid yet";
+      none.textContent = "Nothing played yet";
       row.append(none);
     }
     const myTurnNow = g.currentSeat === mySeat && g.stage === "mustMeldOrDiscard";
@@ -611,13 +670,27 @@ function renderMelds(g, mySeat) {
       const top = document.createElement("div");
       top.className = "meld-label";
       const isRun = meld.shape === "run";
-      top.textContent = isRun
-        ? `${meld.runLabel ?? runLabel(meld.cards)}${meld.locked ? " · canasta 🔒" : ""}`
-        : `${rankText(meld.rank)}s${meld.locked ? " · canasta 🔒" : ""}`;
+      const label = isRun ? meld.runLabel ?? runLabel(meld.cards) : `${rankText(meld.rank)}s`;
+      // A canasta is complete: its cards turn face down on the table and the
+      // label says so, since nothing can be taken or added to it any more.
+      top.textContent = meld.canasta ? `${label} · canasta 🔒` : label;
       const cards = document.createElement("div");
-      cards.className = "meld-cards";
-      const hand = state.hand;
+      cards.className = `meld-cards${meld.canasta ? " face-down" : ""}`;
+      if (meld.canasta) {
+        box.classList.add("flipped");
+        // Only turn over once, the first time this seated player sees it done.
+        if (!seenCanastas.has(meld.id)) {
+          seenCanastas.add(meld.id);
+          box.classList.add("turning");
+        }
+      } else {
+        seenCanastas.delete(meld.id);
+      }
       for (const card of meld.cards) {
+        if (meld.canasta) {
+          cards.append(facedownCard(card));
+          continue;
+        }
         const el = miniCard(card);
         const wild = card.rank === "2" || card.rank === "JOKER";
         // A wild you could swap for is tappable, so taking one does not need
@@ -660,7 +733,7 @@ function renderMelds(g, mySeat) {
 
 function meldSummary(g, teamIndex) {
   const melds = g.melds[teamIndex] ?? [];
-  if (melds.length === 0) return "nothing laid";
+  if (melds.length === 0) return "nothing played";
   return melds
     .map((m) =>
       m.shape === "run"
@@ -697,6 +770,26 @@ function miniCard(card) {
   const el = cardEl(card, { mini: true, asDiv: true });
   el.classList.add("meld-card");
   el.title = describe(card);
+  return el;
+}
+
+/** Canastas this player has already seen turned over, so they flip once. */
+const seenCanastas = new Set();
+
+/**
+ * A canasta's card, face down. It keeps its suit class so the backs still
+ * read red or black, and it says what it was so a tap or a reader still knows.
+ */
+function facedownCard(card) {
+  const el = document.createElement("div");
+  el.className = "meld-card facedown";
+  if (card.suit === "H" || card.suit === "D") el.classList.add("red");
+  el.dataset.id = card.id;
+  el.setAttribute("aria-label", `${describe(card)}, face down in a canasta`);
+  el.title = `${describe(card)} (canasta, face down)`;
+  const back = cardBack();
+  back.classList.add("small");
+  el.append(back);
   return el;
 }
 
@@ -739,18 +832,18 @@ function askTakeWild(meld, wild, swapCard) {
 
 /** A seat's displayed name, for logs and the pile sheet. */
 function whoName(seat) {
-  const name = seatName(room(), seat);
+  const name = seatName(state.app?.view, seat);
   return name === "Empty" ? "Nobody" : name;
 }
 
 /** The Best-move review: show every card the turn would lay, then ask. */
-function openBestMove(start, seat, plan, discardId) {
+function openBestMove(start, seat, plan, discardId, claim = null) {
   const cards = [];
   const lines = [];
   const rule = game()?.rules;
   const size = rule?.canastaSize ?? 7;
   for (const step of plan) {
-    const meldCards = step.cardIds.map((id) => me().hand.find((c) => c.id === id)).filter(Boolean);
+    const meldCards = step.cardIds.map((id) => viewCard(id)).filter(Boolean);
     if (meldCards.length === 0) continue;
     cards.push(...meldCards);
     const value = meldCards.reduce((sum, c) => sum + cardValue(c), 0);
@@ -769,7 +862,7 @@ function openBestMove(start, seat, plan, discardId) {
   }
   let discardCard = null;
   if (discardId) {
-    discardCard = me().hand.find((c) => c.id === discardId) ?? null;
+    discardCard = viewCard(discardId);
     if (discardCard) {
       cards.push(discardCard);
       lines.push(`Discard: ${describe(discardCard)}`);
@@ -777,14 +870,16 @@ function openBestMove(start, seat, plan, discardId) {
   }
   const onBoard = game().onBoard[me().teamIndex];
   const opens = !onBoard && plan.length > 0;
-  const text = `${lines.join("\n")}${opens ? "\nThis opens your team on the board." : ""}`;
+  const take = claim ? `Take the pile: play the ${describe(game().discardTop)} and the rest comes with it.\n` : "";
+  const text = `${take}${lines.join("\n")}${opens ? "\nThis opens your team on the board." : ""}`;
   askConfirm({
     title: plan.length ? "Play this turn?" : "Discard this card?",
     text,
     cards,
     ok: "Play it",
     open: () => {
-      for (const step of plan) send(stepAction(step));
+      if (claim) send({ type: claim });
+      for (const step of plan) sendMeld(stepAction(step));
       if (discardId) send({ type: "discard", cardId: discardId });
       state.selected.clear();
     },
@@ -813,8 +908,9 @@ function cardValue(c) {
 
 function takeable() {
   const g = game();
-  return !!g && !!me() && g.currentSeat !== undefined && g.phase === "playing" &&
-    g.stage === "mustDraw" && g.discardPickupAllowed;
+  // A claim is only the current seat's, and it must pay for itself with a
+  // play of its top card, or the pile would come straight back.
+  return !!g && !!me() && g.phase === "playing" && canTakePile(g) && !!claimedPileTakes();
 }
 
 /** Every card still in the pile, newest first, with who threw it. */
@@ -844,7 +940,139 @@ function openPile() {
       list.append(li);
     }
   }
+  renderPileTake(g);
   $("#discard-sheet").hidden = false;
+}
+
+/**
+ * The sheet's primary button: play the top card and take the rest. Shown only
+ * when such a play exists right now; the button then turns the sheet into the
+ * table's lay editor, so the play is chosen the same way a hand card is.
+ * A red 3 on the bottom can be shown for its 100 after the claim instead.
+ */
+function renderPileTake(g) {
+  const btn = $("#pile-take");
+  const takes = claimedPileTakes();
+  if (!takes || !g.discardTop) {
+    btn.hidden = true;
+    return;
+  }
+  // How many cards come along is the pile's size, not the size of the lay
+  // that pays for it: every card under the top comes into the hand.
+  const mine = g.pileTakenBy === me()?.seat;
+  const rest = mine ? g.discardCount : Math.max(0, g.discardCount - 1);
+  btn.textContent = `Play the ${describe(g.discardTop)} and take ${rest} card${rest === 1 ? "" : "s"}`;
+  btn.hidden = false;
+}
+
+/** The game as this player sees it, rebuilt into a state the engine reads. */
+function pileState(g) {
+  return gameFromView(g, state.hand, me()?.seat ?? 0);
+}
+
+function myTurnNow() {
+  const g = game();
+  return !!g && !!me() && g.currentSeat === me().seat;
+}
+
+/**
+ * The lays this player could make by playing the pile's top card, or null when
+ * the pile is not theirs to take at the moment. Each is dry-run by the engine,
+ * so whatever comes back the server will accept.
+ */
+function claimedPileTakes() {
+  const g = game();
+  if (!g) return null;
+  if (g.pileTakenBy === me()?.seat && claimedTop()) {
+    const top = claimedTop();
+    const takes = topCardLays(pileState(g), me().seat, top).filter((p) => p.type !== "play-red-three");
+    return takes.length ? takes : null;
+  }
+  if (!canTakePile(g) || !g.discardTop) return null;
+  return topCardLays(pileState(g), me().seat, g.discardTop).filter((p) => p.type !== "play-red-three");
+}
+
+/** True when this player's turn is waiting on the pile: claim it or draw. */
+function canTakePile(g) {
+  return !!g && g.phase === "playing" && g.stage === "mustDraw" && g.discardPickupAllowed && g.currentSeat === me()?.seat;
+}
+
+/** The claimed pile's top card, as returned by the view, or null. */
+function claimedTop() {
+  const g = game();
+  return g && g.pileTakenBy === me()?.seat ? g.pileClaimTop ?? null : null;
+}
+
+/** The card an id names: in hand, the claimed pile top, or on a table lay. */
+function viewCard(id) {
+  const top = claimedTop();
+  return (
+    (me()?.hand ?? []).find((c) => c.id === id) ??
+    (top?.id === id ? top : null) ??
+    game()?.melds?.flat()?.find((m) => m.cards.some((c) => c.id === id))?.cards.find((c) => c.id === id) ??
+    null
+  );
+}
+
+/** Send a meld action, mapping the held placeholder back to the pile card. */
+function sendMeld(action) {
+  const top = claimedTop();
+  const real = (ids) => ids.map((id) => (isPileCard({ id }) && top ? top.id : id));
+  const fix = (lay) => ({ ...lay, cardIds: real(lay.cardIds) });
+  send({
+    ...fix(action),
+    ...(action.lays ? { lays: action.lays.map(fix) } : {}),
+  });
+}
+
+/**
+ * Put the claimed pile's top card in the selection, opening the lay editor at
+ * the same time: playing it is the whole point of having claimed the pile.
+ */
+function selectPileCard() {
+  state.selected.add(BLANK);
+  if (state.mode === "idle") {
+    state.mode = "new-meld";
+    state.targetMeldId = null;
+    state.newShape = "set";
+  }
+}
+
+/**
+ * When a claim is owed to this player and they have not started a play, open
+ * the editor on the pile's own card, so the one legal payoff is one tap away.
+ */
+function offerPilePlay(g, mySeat) {
+  if (g.pileTakenBy !== mySeat || !g.pileClaimTop) return;
+  if (g.currentSeat !== mySeat || g.stage !== "mustMeldOrDiscard") return;
+  if (state.mode !== "idle" || state.selected.size > 0 || state.draft.length > 0) return;
+  if (!claimedPileTakes()) return;
+  selectPileCard();
+  render();
+}
+
+/**
+ * Take the pile: claim it, then hold its top card in the hand strip as if it
+ * were dealt to this player. Playing that card (with Play cards, or by
+ * dropping it on a table lay) is what brings the rest of the pile over.
+ */
+function playPileTop() {
+  const g = game();
+  if (!g || !myTurnNow()) return;
+  if (g.pileTakenBy === me()?.seat) {
+    // Already claimed (the sheet is still open): move straight to the play,
+    // with the pile's top card already in the selection.
+    $("#discard-sheet").hidden = true;
+    beginMeld();
+    state.selected.add(BLANK);
+    render();
+    return;
+  }
+  if (!canTakePile(g)) return;
+  state.pileCard = { ...g.discardTop, id: BLANK };
+  render();
+  send({ type: "draw-discard" });
+  $("#discard-sheet").hidden = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -855,14 +1083,17 @@ installDragStyles();
 loadOrder();
 
 installDrag($("#hand"), {
-  cardFor: (el) => state.hand.find((c) => c.id === el.dataset.id) ?? null,
+  cardFor: (el) =>
+    el.dataset.id === BLANK && (claimedTop() ?? state.pileCard)
+      ? { ...(claimedTop() ?? state.pileCard), id: BLANK }
+      : state.hand.find((c) => c.id === el.dataset.id) ?? null,
   canPick: () => {
     const g = game();
     const my = me();
     return !!g && !!my && g.phase === "playing" && g.currentSeat === my.seat;
   },
   onReorder: (ids) => {
-    state.order = ids;
+    state.order = ids.filter((id) => id !== BLANK);
     saveOrder();
     render();
   },
@@ -881,7 +1112,13 @@ installDrag($("#hand"), {
           toast(fitsLayError(meld, card));
           return;
         }
-        send({ type: "meld", meldId: meld.id, rank: meld.rank, cardIds: [card.id] });
+        // A claimed pile card added elsewhere only comes over on a play that
+        // takes the top card: adding it to some other lay sends it back.
+        if (isPileCard(card) && layProblem({ meldId: meld.id, rank: meld.rank, cardIds: [BLANK] }, [])) {
+          toast(`Play the ${describe(card)} to take the pile, or discard to put it back.`);
+          return;
+        }
+        sendMeld({ type: "meld", meldId: meld.id, rank: meld.rank, cardIds: [card.id] });
         state.selected.delete(card.id);
       },
     },
@@ -913,6 +1150,7 @@ installDrag($("#hand"), {
   ],
 });
 
+$("#pile-take").addEventListener("click", playPileTop);
 $("#pile-close").addEventListener("click", () => {
   $("#discard-sheet").hidden = true;
 });
@@ -931,7 +1169,34 @@ function renderHand(g, mySeat) {
   // then draws the replacement. It is never laid, so it is a tap of its own.
   const myTeam = g.seatTeams?.[mySeat] ?? 0;
   const canShowRed = g.currentSeat === mySeat && g.phase === "playing" && g.onBoard?.[myTeam] === true;
-  for (const card of orderedHand(state.hand)) {
+  // The claimed pile's top card sits at the end of the strip, marked as the
+  // pile's: it is played like a held card, and the play draws the rest over.
+  const shown = orderedHand(state.hand);
+  const pile = claimedTop();
+  if (pile) {
+    const node = cardEl({ ...pile, id: BLANK }, {
+      selected: state.selected.has(BLANK),
+      onClick: () => {
+        if (!myTurn) return;
+        if (state.selected.has(BLANK)) {
+          state.selected.delete(BLANK);
+          delete state.runWilds[BLANK];
+          if (state.mode === "new-meld" && state.selected.size === 0) state.mode = "idle";
+        } else {
+          selectPileCard();
+        }
+        render();
+      },
+    });
+    node.classList.add("hand-card", "from-pile");
+    node.dataset.id = BLANK;
+    const rest = Math.max(0, g.discardCount - 1);
+    node.title =
+      `From the pile: play it (with Play cards, or drop it on a play) to take the other ${rest} card${rest === 1 ? "" : "s"}`;
+    node.setAttribute("aria-label", `From the pile: ${describe(pile)}, play it to take ${rest} more`);
+    el.append(node);
+  }
+  for (const card of shown) {
     const selected = state.selected.has(card.id);
     const red = card.rank === "3" && (card.suit === "H" || card.suit === "D");
     const node = cardEl(card, {
@@ -1008,13 +1273,10 @@ function renderRoundOver(g) {
 
 $("#stock").addEventListener("click", () => send({ type: "draw-stock" }));
 $("#discard").addEventListener("click", () => {
-  // Tapping the pile takes it when the rules allow; otherwise show what is
-  // there, so everyone can see every card that is actually on the table.
-  if (!takeable()) {
-    openPile();
-    return;
-  }
-  send({ type: "draw-discard" });
+  // Always show what is on the pile: it is the one place every card thrown can
+  // be read. When a takeover is open, the sheet leads with the play that takes
+  // it, rather than spending the draw on a claim nobody asked for.
+  openPile();
 });
 $("#next-round").addEventListener("click", () => net.send({ t: "next-round" }));
 // Two sheets: a short "how a turn works" and the full rules with scoring.
@@ -1094,7 +1356,10 @@ function renderLog() {
 // ---------------------------------------------------------------------------
 
 function selectedCards() {
-  return state.hand.filter((c) => state.selected.has(c.id));
+  const top = claimedTop();
+  return [...state.hand, ...(top && state.selected.has(BLANK) ? [{ ...top, id: BLANK }] : [])].filter((c) =>
+    state.selected.has(c.id),
+  );
 }
 
 function selectedNaturals() {
@@ -1434,7 +1699,7 @@ function runRankInBuilt(built, id) {
 
 function sendLays(lays) {
   const [first, ...rest] = lays;
-  send({
+  sendMeld({
     type: "meld",
     meldId: null,
     rank: first.rank,
@@ -1454,11 +1719,52 @@ function clearDraft() {
   state.newShape = "set";
 }
 
+/**
+ * Run one lay through the engine, from the table as this player sees it, after
+ * the lays already drafted. This is what catches a play the server would
+ * refuse (a pile top that does not pay for the pile, mostly) before it is sent.
+ */
+function layProblem(lay, before = null) {
+  const start = playableState();
+  if (!start) return null;
+  const seat = me().seat;
+  let g = start;
+  if (before) {
+    for (const step of before) {
+      const res = applyAction(g, seat, meldAction(step));
+      if (!res.ok) return res.error;
+      g = res.state;
+    }
+  }
+  const res = applyAction(g, seat, meldAction(lay));
+  return res.ok ? null : res.error;
+}
+
+/** A lay in the form the engine takes it, with the pile card's real id. */
+function meldAction(lay) {
+  const top = claimedTop();
+  const ids = lay.cardIds.map((id) => (id === BLANK && top ? top.id : id));
+  return {
+    type: "meld",
+    meldId: lay.meldId ?? null,
+    rank: lay.rank,
+    cardIds: ids,
+    ...(lay.shape ? { shape: lay.shape } : {}),
+    ...(lay.startSuit ? { startSuit: lay.startSuit } : {}),
+    ...(lay.wildSlots ? { wildSlots: lay.wildSlots } : {}),
+  };
+}
+
 /** Confirm the current editor lay into the draft, then lay everything. */
 function confirmMeld() {
   const { lay, error } = layFromSelection();
   if (!lay) {
     toast(error);
+    return;
+  }
+  const problem = layProblem(lay, state.draft);
+  if (problem) {
+    toast(problem);
     return;
   }
   sendLays([...state.draft, lay]);
@@ -1472,6 +1778,11 @@ function addAnotherLay() {
     toast(error);
     return;
   }
+  const problem = layProblem(lay, state.draft);
+  if (problem) {
+    toast(problem);
+    return;
+  }
   state.draft.push(lay);
   state.selected.clear();
   state.newShape = "set";
@@ -1482,13 +1793,10 @@ function addAnotherLay() {
 function confirmAdd() {
   const meld = findMeld(state.targetMeldId);
   if (!meld) {
-    toast("Tap a lay on the table first.");
+    toast("Tap a play on the table first.");
     return;
   }
-  const cards = [...state.selected]
-    .map((id) => me().hand.find((c) => c.id === id))
-    .filter(Boolean)
-    .sort((a, b) => runIndex(a.rank) - runIndex(b.rank));
+  const cards = selectedCards().sort((a, b) => runIndex(a.rank) - runIndex(b.rank));
   // Say plainly when a card cannot go on this lay, before the server does.
   const wrong = cards.find((c) => !fitsLay(meld, c));
   if (wrong) {
@@ -1500,7 +1808,7 @@ function confirmAdd() {
   }
   // Both ends may go in one message; the server checks each card against the
   // run's final span, so the order here only has to be stable.
-  send({ type: "meld", meldId: meld.id, rank: meld.rank, cardIds: cards.map((c) => c.id) });
+  sendMeld({ type: "meld", meldId: meld.id, rank: meld.rank, cardIds: cards.map((c) => c.id) });
   state.selected.clear();
   state.mode = "idle";
   state.targetMeldId = null;
@@ -1522,7 +1830,7 @@ const SUIT_WORD = { S: "spades", H: "hearts", D: "diamonds", C: "clubs" };
 function fitsLayError(meld, card) {
   const what = meld.shape === "run" ? `the run ${meld.runLabel ?? ""}` : `${rankText(meld.rank)}s`;
   if (meld.locked) return "That canasta is closed.";
-  if (card.rank === "3") return "Threes cannot be laid.";
+  if (card.rank === "3") return "Threes cannot be played.";
   if (meld.shape === "run") {
     const suit = meld.startSuit ?? meld.cards.find((c) => c.rank !== "2" && c.rank !== "JOKER")?.suit;
     if (card.suit !== suit) {
@@ -1530,7 +1838,7 @@ function fitsLayError(meld, card) {
     }
     return `${describe(card)} does not sit at either end of ${what} or fill a gap in it. A run grows one card at a time, in its own suit.`;
   }
-  return `That lay is ${what}; only ${rankText(meld.rank)}s (or a wild) can go on it.`;
+  return `That play is ${what}; only ${rankText(meld.rank)}s (or a wild) can go on it.`;
 }
 
 function findMeld(id) {

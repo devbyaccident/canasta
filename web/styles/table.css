@@ -607,6 +607,51 @@
   box-shadow: 0 0 0 1.5px #6b3fa0, 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
+/* A canasta is complete: its cards lie face down, so the back fills the
+   card's slot and keeps the red/black hint of the card it hides. */
+.meld-card.facedown {
+  display: block;
+  /* Backs carry no rank, so they can overlap a little more than faces. */
+  margin-right: -12px;
+  padding: 0;
+  background: none;
+}
+
+.meld-card.facedown .card-back.small {
+  --w: 32px;
+  --h: 45px;
+  width: var(--w);
+  height: var(--h);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.meld-cards.face-down .meld-card.facedown:last-child {
+  margin-right: 0;
+}
+
+/* A canasta turns over once, when it is first seen complete. */
+.meld.turning .meld-cards {
+  /* Hold the face-down end state: a plain rotateX returns to 0 when it ends,
+     which would read as a second flip. */
+  animation: flip-down 0.5s ease-out forwards;
+  transform-origin: center;
+}
+
+@keyframes flip-down {
+  0% {
+    transform: perspective(600px) rotateX(0deg);
+  }
+  100% {
+    transform: perspective(600px) rotateX(-180deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meld.turning .meld-cards {
+    animation: none;
+  }
+}
+
 /* Hand ------------------------------------------------------------------- */
 
 .my-area {
@@ -926,6 +971,20 @@
   padding: 4px 6px;
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.18);
+  /* A row is never taller than the card in it: the card sizes from --w/--h,
+     and nothing about the list may stretch it down the screen. */
+  min-height: 0;
+}
+
+/* A card inside a sheet keeps its own size. The tiny faces read at 32x45 and
+   the pips are sized in em, so a stretched grid row would blow them up and
+   show four pips and no rank. Applies to the pile list and the reviews. */
+.pile-list .card,
+.confirm-cards .card {
+  width: var(--w);
+  height: var(--h);
+  flex: 0 0 auto;
+  min-height: 0;
 }
 
 .pile-list .who {

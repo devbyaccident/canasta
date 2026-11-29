@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDeck, cardValue, isRedThree, isWild } from "../src/shared/cards.ts";
 import type { Card, Rank } from "../src/shared/types.ts";
-import { DEFAULT_RULES, MAX_LOG, applyAction, bestMove, createGame, gameFromView, canPickUpDiscard, hasLegalMeld, startNextRound, wildSwaps } from "../src/shared/rules/engine.ts";
+import { DEFAULT_RULES, MAX_LOG, applyAction, bestMove, createGame, gameFromView, canPickUpDiscard, hasLegalMeld, startNextRound, topCardLays, wildSwaps } from "../src/shared/rules/engine.ts";
 import { buildGameView, handSize, runLabel } from "../src/shared/view.ts";
 import { normalizeRules } from "../src/shared/rules/rules.ts";
 import { boardThreshold, defaultRules, maxWilds, runSpan } from "../src/shared/rules/validate.ts";
@@ -16,7 +16,7 @@ for (const c of DECK) {
   const desc =
     c.rank === "JOKER"
       ? "JOKER"
-      : `${c.rank}${({ S: "♠", H: "♥", D: "♦", C: "♣" } as Record<string, string>)[c.suit]}`;
+      : `${c.rank}${({ S: "♠", H: "♥", D: "♦", C: "♣" } as Record<string, string>)[c.suit]}${c.deck > 0 ? `#${c.deck + 1}` : ""}`;
   const list = byDesc.get(desc) ?? [];
   list.push(c);
   byDesc.set(desc, list);
@@ -871,6 +871,30 @@ test("a meld that reaches canasta is locked and stays locked", () => {
   const meld = res.state!.teams[0]!.melds[0]!;
   assert.equal(meld.canasta, true);
   assert.equal(meld.locked, true);
+});
+
+test("seven cards in a set turn it into a canasta the table can show", () => {
+  // Two decks hold eight of a rank; the table's canasta size is seven.
+  const hand = [
+    card("9♠"), card("9♠", 1), card("9♥"), card("9♥", 1), card("9♦"), card("9♦", 1), card("9♣"), card("9♣", 1),
+  ];
+  const game = meldTurn(hand);
+  game.teams[0]!.onBoard = true;
+  const first = act(game, 0, { type: "meld", meldId: null, rank: "9", cardIds: hand.slice(0, 6).map((c) => c.id) });
+  assert.equal(first.ok, true, first.error);
+  const six = first.state!;
+  const meld = six.teams[0]!.melds[0]!;
+  assert.equal(meld.canasta, false, "six cards are not a canasta");
+  const before = buildGameView(six, 0).melds[0]![0]!;
+  assert.equal(before.canasta, false);
+  const seventh = act(six, 0, { type: "meld", meldId: meld.id, rank: "9", cardIds: [hand[6]!.id] });
+  assert.equal(seventh.ok, true, seventh.error);
+  // The view is what the table turns over: seven cards, marked as a canasta,
+  // and locked so nothing can be taken off it.
+  const view = buildGameView(seventh.state!, 0).melds[0]![0]!;
+  assert.equal(view.cards.length, 7);
+  assert.equal(view.canasta, true);
+  assert.equal(view.locked, true);
 });
 
 test("the view shows every card still in the pile with who threw it", () => {
@@ -2021,6 +2045,80 @@ test("a one-card pile needs only its own lay", () => {
   assert.equal(own.state!.discard.length, 0);
   assert.equal(own.state!.pileTakenBy, null);
   assert.deepEqual(own.state!.seats[0]!.hand.map((c) => c.id), [idFrom(st.seats[0]!.hand, "9♠")]);
+});
+
+test("the lays offered for the top card are ones the engine accepts", () => {
+  const game = claimTurn();
+  const top = game.discard[game.discard.length - 1]!;
+  const options = topCardLays(game, 0, top);
+  assert.ok(options.length > 0, "three Aces and an Ace on top is a claim");
+  for (const option of options) {
+    const claimed = act(game, 0, { type: "draw-discard" }).state!;
+    const res = act(claimed, 0, option);
+    assert.equal(res.ok, true, `${JSON.stringify(option)} was refused: ${res.error}`);
+  }
+  // Every option plays the top card: that play is what draws the pile.
+  for (const option of options) {
+    if (option.type !== "meld") continue;
+    assert.ok(option.cardIds.includes(top.id), "the top card is part of the play");
+  }
+});
+
+test("a red 3 under a claimed top card is shown as the pile comes over", () => {
+  // The top is played; the red 3 beneath it cannot sit in hand for later, so
+  // the same turn must show it for its 100.
+  const game = claimTurn([card("A♠"), card("A♥"), card("A♦"), card("5♠")]);
+  const top = card("A♣", 1);
+  game.discard = [card("3♥"), top];
+  const options = topCardLays(game, 0, top);
+  const red = options.find((o) => o.type === "play-red-three");
+  assert.ok(red, "the red 3 comes with the pile, so it is offered");
+  const claimed = act(game, 0, { type: "draw-discard" }).state!;
+  const played = act(claimed, 0, options.find((o) => o.type === "meld")!).state!;
+  const shown = act(played, 0, red);
+  assert.equal(shown.ok, true, shown.error);
+});
+
+test("a claimed top card is playable from the view, as if it were in hand", () => {
+  const game = claimTurn();
+  const claimed = act(game, 0, { type: "draw-discard" }).state!;
+  const view = buildGameView(claimed, 0);
+  const rebuilt = gameFromView(view, claimed.seats[0]!.hand, 0);
+  // The claimed card is not in hand yet, but the view still lets it be played.
+  assert.ok(rebuilt.seats[0]!.hand.some((c) => c.id === view.discardTop!.id));
+  const ids = rebuilt.seats[0]!.hand.filter((c) => c.rank === "A").map((c) => c.id);
+  const res = act(rebuilt, 0, { type: "meld", meldId: null, rank: "A", cardIds: ids });
+  assert.equal(res.ok, true, res.error);
+});
+
+test("best move claims a pile it can pay for instead of drawing", () => {
+  const game = claimTurn();
+  const move = bestMove(game, 0);
+  assert.ok(move, "the pile is claimable and pays for itself");
+  assert.equal(move!.kind, "meld");
+  if (move!.kind !== "meld") return;
+  assert.equal(move.claim, "draw-discard");
+  const first = move.plan![0]!;
+  assert.ok(first.cardIds.includes(game.discard[game.discard.length - 1]!.id));
+});
+
+test("best move leaves the pile alone when it cannot be paid for", () => {
+  const game = newGame();
+  startTurn(game, 0);
+  game.teams[0]!.onBoard = true;
+  give(game, 0, [card("A♠"), card("5♠"), card("6♠"), card("7♠")]);
+  game.discard = [card("4♣"), card("K♣")];
+  const move = bestMove(game, 0);
+  assert.notEqual(move?.kind, "meld");
+});
+
+test("a claimed top card counts as held when asking for the last card", () => {
+  // One card in hand plus the claimed top card: playing the top takes the
+  // other back, so the seat is not down to a single card and may not pass.
+  const game = claimTurn([card("A♠"), card("A♥"), card("A♦"), card("9♠")]);
+  const claimed = act(game, 0, { type: "draw-discard" }).state!;
+  claimed.seats[0]!.hand = [card("9♠")];
+  assert.equal(act(claimed, 0, { type: "pass" }).ok, false);
 });
 
 test("the view offers the pile to the player it belongs to", () => {

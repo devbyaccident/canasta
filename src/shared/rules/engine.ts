@@ -304,12 +304,29 @@ export function claimedTopCard(game: GameState): Card | null {
 }
 
 /**
+ * The size of this seat's hand once an unpaid pile claim is settled. The
+ * claimed top card is in `discard`, not `hand`, but it is owed: the claim
+ * cannot be dropped without discarding, and discarding it is playing it. So it
+ * counts as held when asking "is this the last card?"
+ */
+function handWithoutClaim(game: GameState, seat: number): number {
+  const player = game.seats[seat];
+  if (!player) return 0;
+  const owed = game.pileTakenBy === seat && claimedTopCard(game) !== null;
+  return player.hand.length + (owed ? 1 : 0);
+}
+
+/**
  * Lays of `top` this seat could make right now, with `top` already in hand as
  * the claim leaves it. A claimed top that only extends an existing meld is
  * left out: the pile's cards have to be laid with the top card, not by
  * adding it to the table on its own.
+ *
+ * Each action is dry-run through the real engine, so whatever this returns
+ * the server will accept. The client asks the same question to decide what to
+ * offer the player, so the button and the rules cannot drift apart.
  */
-function topCardLays(game: GameState, seat: number, top: Card): ClientAction[] {
+export function topCardLays(game: GameState, seat: number, top: Card): ClientAction[] {
   const player = game.seats[seat];
   if (!player) return [];
   const hand = player.hand.filter((c) => c.id !== top.id);
@@ -375,17 +392,42 @@ function topCardLays(game: GameState, seat: number, top: Card): ClientAction[] {
       }
     }
   }
-  return out.filter((action) => {
-    const copy = structuredClone(game);
-    // The real claim happens before the draw, when the turn is still waiting
-    // for it; the stage a claim leaves behind is the same either way.
-    copy.stage = "mustMeldOrDiscard";
-    copy.pileTakenBy = null;
-    delete copy.pileClaimed;
-    const seatCards = copy.seats[seat]!.hand;
-    if (!seatCards.some((c) => c.id === top.id)) seatCards.push(top);
-    return applyAction(copy, seat, action).ok;
+  const accepted = out
+    .filter((action) => {
+      const copy = structuredClone(game);
+      // The real claim happens before the draw, when the turn is still waiting
+      // for it; the stage a claim leaves behind is the same either way.
+      copy.stage = "mustMeldOrDiscard";
+      copy.pileTakenBy = null;
+      delete copy.pileClaimed;
+      const seatCards = copy.seats[seat]!.hand;
+      if (!seatCards.some((c) => c.id === top.id)) seatCards.push(top);
+      return applyAction(copy, seat, action).ok;
+    });
+  // Once the top is played, a red 3 among the cards that come over is shown
+  // for its 100 there and then: it is never held in hand for later.
+  const row = game.discard.length > 0 ? game.discard : [top];
+  const under = row.slice(0, -1).filter(isRedThree);
+  for (const action of accepted.slice()) {
+    const mine = under.filter((c) => !(action.type === "meld" && action.cardIds.includes(c.id)));
+    for (const red of mine) accepted.push({ type: "play-red-three", cardId: red.id });
+  }
+  // The same lay can be reached by more than one search path; offer it once.
+  const seen = new Set<string>();
+  return accepted.filter((action) => {
+    const key = JSON.stringify(action);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
   });
+}
+
+/**
+ * How many cards come with the pile once its top card is played, for the
+ * wording the table shows ("Play the Ace of spades and take 6 cards").
+ */
+export function pileTakeCount(game: GameState): number {
+  return Math.max(0, game.discard.length - 1);
 }
 
 /** The text of the first lay of `top` this seat could make, or null. */
@@ -399,7 +441,7 @@ export function topCardLayError(game: GameState, seat: number): string | null {
     return `Taking the pile needs your team on the board, since ${cardLabel(top)} is only played once it is. You cannot take it, so draw from the stock.`;
   }
   if (!team.onBoard) {
-    return `Taking the pile needs a lay with ${cardLabel(top)} that puts a total of ${boardThreshold(game.rules, team.score)} points on your table. You cannot make one, so draw from the stock.`;
+    return `Taking the pile needs a play with ${cardLabel(top)} that puts a total of ${boardThreshold(game.rules, team.score)} points on your table. You cannot make one, so draw from the stock.`;
   }
   return `Taking the pile needs a set or run that includes ${cardLabel(top)}. You cannot make one, so draw from the stock.`;
 }
@@ -492,7 +534,7 @@ function runAction(game: GameState, seat: number, action: ClientAction): string 
       };
       for (const [i, lay] of lays.entries()) {
         if (!Array.isArray(lay.cardIds)) {
-          return fail("That lay has no cards.");
+          return fail("That play has no cards.");
         }
         const err = placeMeld(game, seat, lay.meldId, lay.rank, lay.cardIds, {
           shape: lay.shape,
@@ -605,7 +647,7 @@ function drawDiscard(game: GameState, seat: number): string | null {
   game.pileClaimed = game.discard.slice();
   game.stage = "mustMeldOrDiscard";
   game.drewFromStock = false;
-  game.lastAction = `Seat ${seat + 1} claimed the discard pile — lay ${cardLabel(top)} to take ${size === 1 ? "it" : "the rest of it"}.`;
+  game.lastAction = `Seat ${seat + 1} claimed the discard pile — play ${cardLabel(top)} to take ${size === 1 ? "it" : "the rest of it"}.`;
   appendLog(game, game.lastAction);
   return null;
 }
@@ -643,9 +685,9 @@ function placeMeld(
   // A run's rank is its lowest card, which may be a 3; the shape rules then
   // decide whether threes are allowed at all.
   if (form.shape !== "run" && meldId === null && (rank === "3" || rank === "JOKER")) {
-    return "Threes and jokers cannot be laid.";
+    return "Threes and jokers cannot be played.";
   }
-  if (rank === "JOKER") return "Threes and jokers cannot be laid.";
+  if (rank === "JOKER") return "Threes and jokers cannot be played.";
   const player = game.seats[seat]!;
   const team = teamOf(game, seat);
 
@@ -693,7 +735,7 @@ function placeMeld(
     if (!c) return refuse("That card is not in your hand.");
     cards.push(c);
   }
-  if (!cards.some((c) => !isWild(c))) return refuse("A lay needs at least one natural card.");
+  if (!cards.some((c) => !isWild(c))) return refuse("A play needs at least one natural card.");
   if (cards.some(isJoker) && cards.length === 1) return refuse("Jokers are wild.");
   const existingMeld = meldId === null ? null : team.melds.find((m) => m.id === meldId);
   // Adding to an existing meld keeps its shape whatever the client labels it;
@@ -720,9 +762,9 @@ function placeMeld(
     const shapeErr = validateMeldShape(game.rules, rank, cards, shape === "run" ? { startSuit: form.startSuit, wildSlots: slots } : undefined);
     if (shapeErr) return refuse(shapeErr);
   } else {
-    if (!existingMeld) return "That lay is not on your team's table.";
+    if (!existingMeld) return "That play is not on your team's table.";
     if (existingMeld.locked) return "That canasta is closed.";
-    if (!isRunShape(existingMeld.shape) && existingMeld.rank !== rank) return `That lay is ${existingMeld.rank}s.`;
+    if (!isRunShape(existingMeld.shape) && existingMeld.rank !== rank) return `That play is ${existingMeld.rank}s.`;
     const addSlots = form.wildSlots && Object.keys(form.wildSlots).length > 0 ? form.wildSlots : undefined;
     const addErr = validateAddToMeld(game.rules, existingMeld, cards, addSlots);
     if (addErr) return addErr;
@@ -793,7 +835,7 @@ function placeMeld(
   if (!team.onBoard && !form.deferOpening && team.meldValue < boardThreshold(game.rules, team.score)) {
     const total = team.meldValue;
     rollback();
-    return `Your team needs ${boardThreshold(game.rules, team.score)} points on the table to get on the board (that would be ${total}). Lay more cards this turn, or put several lays out at once.`;
+    return `Your team needs ${boardThreshold(game.rules, team.score)} points on the table to get on the board (that would be ${total}). Play more cards this turn, or put several sets or runs out at once.`;
   }
 
   if (team.meldValue >= boardThreshold(game.rules, team.score)) team.onBoard = true;
@@ -804,7 +846,7 @@ function placeMeld(
   if (claimTop && cards.some((c) => c.id === claimTop.id)) {
     swept = takeClaimedPile(game, seat);
     if (swept.length > 0) {
-      game.lastAction = `Seat ${seat + 1} laid ${cardLabel(claimTop)} and took the rest of the pile (${swept.length} card${swept.length === 1 ? "" : "s"}).`;
+      game.lastAction = `Seat ${seat + 1} played ${cardLabel(claimTop)} and took the rest of the pile (${swept.length} card${swept.length === 1 ? "" : "s"}).`;
       appendLog(game, game.lastAction);
     }
   }
@@ -834,8 +876,8 @@ function placeMeld(
     }
     game.lastAction =
       shape === "run"
-        ? `Seat ${seat + 1} laid ${cards.length} card${cards.length === 1 ? "" : "s"} as a run.`
-        : `Seat ${seat + 1} laid ${cards.length} card${cards.length === 1 ? "" : "s"} as ${rank}s.`;
+        ? `Seat ${seat + 1} played ${cards.length} card${cards.length === 1 ? "" : "s"} as a run.`
+        : `Seat ${seat + 1} played ${cards.length} card${cards.length === 1 ? "" : "s"} as ${rank}s.`;
     return null;
   }
 
@@ -845,8 +887,8 @@ function placeMeld(
   game.meldedThisTurn = true;
   game.lastAction =
     shape === "run"
-      ? `Seat ${seat + 1} laid ${cards.length} card${cards.length === 1 ? "" : "s"} as a run.`
-      : `Seat ${seat + 1} laid ${cards.length} card${cards.length === 1 ? "" : "s"} as ${rank}s.`;
+      ? `Seat ${seat + 1} played ${cards.length} card${cards.length === 1 ? "" : "s"} as a run.`
+      : `Seat ${seat + 1} played ${cards.length} card${cards.length === 1 ? "" : "s"} as ${rank}s.`;
   return null;
 }
 
@@ -875,12 +917,19 @@ function runKey(cards: Card[]): string {
  */
 export function gameFromView(view: GameView, hand: Card[], seat: number): GameState {
   const teams = Math.max(view.melds.length, view.seatTeams.length);
+  // A claimed pile's top card is not in the hand yet, but the player may play
+  // it as if it were: the engine seats it in the hand for the checks and takes
+  // it back off a refused play. So put it in the hand here as well, or a view
+  // built from a live claim could not dry-run the play the server accepts.
+  const handNow = view.pileTakenBy === seat && view.discardTop && !hand.some((c) => c.id === view.discardTop!.id)
+    ? [...hand, view.discardTop]
+    : hand;
   return {
     roundId: view.roundId,
     phase: "playing",
     round: view.round,
     rules: view.rules ?? DEFAULT_RULES,
-    seats: view.seatCounts.map((_: number, i: number) => (i === seat ? { seat, name: "", hand, heldWilds: [], connected: true, disconnectedAt: null } : null)),
+    seats: view.seatCounts.map((_: number, i: number) => (i === seat ? { seat, name: "", hand: handNow, heldWilds: [], connected: true, disconnectedAt: null } : null)),
     teams: Array.from({ length: teams }, (_, i) => ({
       index: i,
       melds: (view.melds[i] ?? []).map((m) => ({ ...m, closed: true })),
@@ -995,6 +1044,16 @@ export function runCandidates(
   return out;
 }
 
+/** A lay the search may try: a new meld or an add, with the cards it holds. */
+interface Candidate {
+  rank: Rank;
+  meldId: string | null;
+  cards: Card[];
+  score: number;
+  shape?: MeldShape;
+  startSuit?: Suit;
+}
+
 /** One meld laid by a plan: a new meld (meldId null) or cards added to one. */
 export interface MeldStep {
   rank: Rank;
@@ -1016,14 +1075,23 @@ export function bestMove(
       meldId: string | null;
       /** Every meld to lay this turn, in order (the first entry is `rank`/`meldId`/`cardIds`). */
       plan?: MeldStep[];
+      /**
+       * Why the turn opens with a pile claim: the steps after the claim only
+       * make sense once the claimed top card is on the table.
+       */
+      claim?: "draw-discard" | "play-red-three";
     }
   | { kind: "discard"; cardId: string }
   | null {
   const player = game.seats?.[seat];
   if (!player || !game.teams) return null;
-  if (game.currentSeat !== seat || game.phase !== "playing" || game.stage !== "mustMeldOrDiscard") {
-    return null;
-  }
+  if (game.currentSeat !== seat || game.phase !== "playing") return null;
+  // Claiming the pile is the alternative to drawing: it leaves the game in
+  // the same "choose a meld, then discard" stage a stock draw does.
+  const claiming = game.stage === "mustDraw" && game.pileTakenBy === null;
+  if (!claiming && game.stage !== "mustMeldOrDiscard") return null;
+  if (claiming && !canPickUpDiscard(game, seat)) return null;
+  const claimTop = claiming ? game.discard[game.discard.length - 1] ?? null : null;
   // Everything below dry-runs on this copy: a successful probe must never touch
   // the caller's game.
   const team = teamOf(game, seat);
@@ -1044,7 +1112,7 @@ export function bestMove(
   // and the same with one or two wilds. The opening total decides which is
   // enough; the engine rejects the rest when the plan is replayed. Cheaper
   // wilds (2s before jokers) are tried first.
-  const candidates: Array<{ rank: Rank; meldId: string | null; cards: Card[]; score: number; shape?: MeldShape; startSuit?: Suit }> = [];
+  const candidates: Candidate[] = [];
   // Only the first meld of a turn may open the team's table, and only a turn
   // that has not melded yet may meld at all (the discard rule enforces this,
   // so proposing a meld afterwards would be refused).
@@ -1095,32 +1163,39 @@ export function bestMove(
     seen.add(key);
     return true;
   });
-
-
   // A turn is half a round's worth of moves, so lay every meld the rules allow
   // rather than one: the scenario is played out on copies, never on `game`.
   // The plan is scored as the total points the hand ends up holding, so a
   // canasta (which normally ends the round) wins over a partial meld.
   let best: MeldStep[] = [];
   let bestScore = -1;
-  const play = (state: GameState, from: number, plan: typeof best): void => {
-    if (plan.length > 0) {
-      // Scoring reads the cards from the starting hand. Plan steps must all
-      // use cards that hand still holds: a second add to the same meld would
-      // otherwise crash here and take the server down mid-turn.
-      if (plan.some((step) => step.cardIds.some((id) => !player.hand.some((c) => c.id === id)))) return;
-      const score = plan.reduce((a, step) => {
-        const cards = step.cardIds.map((id) => game.seats[seat]!.hand.find((c) => c.id === id)!);
-        return a + cards.reduce((x, c) => x + cardValue(c), 0) + (state.phase !== "playing" ? 1000 : 0);
-      }, 0);
-      if (score > bestScore) {
-        bestScore = score;
-        best = plan;
-      }
+  /** Record a plan as the best so far, if the rules would allow it. */
+  const offer = (plan: typeof best, phase: string): void => {
+    if (plan.length === 0) return;
+    // Scoring reads the cards from the starting hand. Plan steps must all
+    // use cards that hand still holds (or the pile's top card, which a claim
+    // puts on the table): a second add to the same meld would otherwise crash
+    // here and take the server down mid-turn.
+    const usable = claimTop ? [...player.hand, claimTop] : player.hand;
+    if (plan.some((step) => step.cardIds.some((id) => !usable.some((c) => c.id === id)))) return;
+    const score = plan.reduce((a, step) => {
+      const cards = step.cardIds.map((id) => usable.find((c) => c.id === id)!);
+      return a + cards.reduce((x, c) => x + cardValue(c), 0) + (phase !== "playing" ? 1000 : 0);
+    }, 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = plan;
     }
+  };
+  /** From `state`, try every candidate lay after index `from`. */
+  const search = (state: GameState, from = 0, plan: typeof best = [], extra: Candidate[] = []): void => {
+    offer(plan, state.phase);
     if (plan.length >= 4 || state.phase !== "playing") return;
-    for (let i = from; i < unique.length; i++) {
-      const cand = unique[i]!;
+    // `extra` is tried before the shared list: the pile's top card after a
+    // claim is not in the starting hand, so it is not among `unique`.
+    const list = [...extra, ...unique];
+    for (let i = from; i < list.length; i++) {
+      const cand = list[i]!;
       const ids = cand.cards.map((c) => c.id);
       // Each card can be laid once in a turn: never reuse a card an earlier
       // step of this plan already played.
@@ -1138,43 +1213,66 @@ export function bestMove(
       // A melded turn only discards from here on (the rules refuse any more
       // melds), so a plan never extends past its first meld's turn.
       if (res.state.meldedThisTurn) {
-        const melded = [...plan, step];
-        const score = melded.reduce((a, s) => a + s.cardIds.reduce((x, id) => x + cardValue(player.hand.find((c) => c.id === id)!), 0), 0);
-        if (score > bestScore) {
-          bestScore = score;
-          best = melded;
-        }
+        offer([...plan, step], res.state.phase);
         continue;
       }
-      play(res.state, i + 1, [...plan, step]);
+      search(res.state, i + 1, [...plan, step], extra);
       if (bestScore > 0 && state.phase !== "playing") return;
     }
   };
-  // A wild swap is a legal meld too: a natural replaces a wild that goes back
-  // to hand, which can be worth more points. Try each as if it were a meld.
-  for (const swap of wildSwaps(game, seat)) {
-    const res = applyAction(structuredClone(game), seat, { type: "take-wild", ...swap });
-    if (res.ok && res.state) play(res.state, 0, []);
-  }
-  play(structuredClone(game), 0, []);
-  if (best.length > 0) {
-    const first = best[0]!;
-    return { kind: "meld", rank: first.rank, meldId: first.meldId, cardIds: first.cardIds, plan: best };
-  }
-
-  // No meld: discard the cheapest card the engine accepts.
-  const order = player.hand
-    .filter((c) => !isRedThree(c))
-    .sort((a, b) => cardValue(a) - cardValue(b) || a.rank.localeCompare(b.rank));
-  // A team without a canasta cannot go out, and discarding the last card is
-  // going out: keep one card back in that case.
-  const keepOne = player.hand.length === 1 && !team.melds.some((m) => m.canasta);
-  if (keepOne) return null;
-  for (const c of order) {
-    if (applyAction(structuredClone(game), seat, { type: "discard", cardId: c.id }).ok) {
-      return { kind: "discard", cardId: c.id };
+  // Claiming the pile is one more way to take a cash: the play of its top card
+  // is the play that pays for it, and the rest of the pile comes with it, so
+  // search the turn as it stands after the claim.
+  let claimMode: "draw-discard" | "play-red-three" | null = null;
+  if (claiming) {
+    const claimed = applyAction(structuredClone(game), seat, { type: "draw-discard" });
+    if (claimed.ok && claimed.state) {
+      const top = claimTop!;
+      const same = [...player.hand.filter((c) => !isWild(c) && c.rank === top.rank), top];
+      const existing = team.melds.find((m) => !isRunShape(m.shape) && m.rank === top.rank && !m.locked);
+      const first: Candidate | undefined = isWild(top) ? undefined : {
+        rank: top.rank, meldId: existing?.id ?? null,
+        cards: existing ? [top] : same, score: same.reduce((a, c) => a + cardValue(c), 0),
+      };
+      search(claimed.state, 0, [], first ? [first] : []);
+      // A red 3 on top is shown for its 100, which is the only way to take it.
+      if (best.length > 0) claimMode = isRedThree(claimTop!) ? "play-red-three" : "draw-discard";
     }
   }
+  // A wild swap is a legal meld too: a natural replaces a wild that goes back
+  // to hand, which can be worth more points. Try each as if it were a meld.
+  // Never while a claim is owed: the turn's play has to be the pile's top card.
+  for (const swap of wildSwaps(game, seat)) {
+    const res = applyAction(structuredClone(game), seat, { type: "take-wild", ...swap });
+    if (res.ok && res.state) search(res.state);
+  }
+  {
+    search(structuredClone(game));
+  }
+  if (best.length > 0) {
+    const first = best[0]!;
+    return {
+      kind: "meld", rank: first.rank, meldId: first.meldId, cardIds: first.cardIds, plan: best,
+      ...(claimMode ? { claim: claimMode } : {}),
+    };
+  }
+  if (!claiming) {
+    // No meld: discard the cheapest card the engine accepts.
+    const order = player.hand
+      .filter((c) => !isRedThree(c))
+      .sort((a, b) => cardValue(a) - cardValue(b) || a.rank.localeCompare(b.rank));
+    // A team without a canasta cannot go out, and discarding the last card is
+    // going out: keep one card back in that case.
+    const keepOne = player.hand.length === 1 && !team.melds.some((m) => m.canasta);
+    if (keepOne) return null;
+    for (const c of order) {
+      if (applyAction(structuredClone(game), seat, { type: "discard", cardId: c.id }).ok) {
+        return { kind: "discard", cardId: c.id };
+      }
+    }
+    return null;
+  }
+
   return null;
 }
 
@@ -1264,7 +1362,7 @@ function doDiscard(game: GameState, seat: number, cardId: string): string | null
   // The last card is only a legal discard when it goes out: check that first,
   // otherwise a player whose only play is to keep the card gets told to meld
   // (impossible) instead of being told they cannot go out yet.
-  if (player.hand.length === 1) {
+  if (handWithoutClaim(game, seat) === 1) {
     const team = teamOf(game, seat);
     if (!team.melds.some((m) => m.canasta)) {
       return "You cannot discard your last card yet: your team needs a canasta before you can go out.";
@@ -1304,7 +1402,7 @@ function doDiscard(game: GameState, seat: number, cardId: string): string | null
 function passTurn(game: GameState, seat: number): string | null {
   if (game.stage !== "mustMeldOrDiscard") return "Draw a card first.";
   const player = game.seats[seat]!;
-  if (player.hand.length !== 1) return "You can only pass when holding your last card.";
+  if (handWithoutClaim(game, seat) !== 1) return "You can only pass when holding your last card.";
   const team = teamOf(game, seat);
   if (team.melds.some((m) => m.canasta)) {
     return "Your team has a canasta — discard the last card to go out.";
@@ -1337,15 +1435,15 @@ function takeWild(
   const player = game.seats[seat]!;
   const team = game.teams.find((t) => t.melds.some((m) => m.id === meldId));
   const meld = team?.melds.find((m) => m.id === meldId);
-  if (!team || !meld) return "That lay is not on the table.";
+  if (!team || !meld) return "That play is not on the table.";
   const run = isRunShape(meld.shape);
   if (meld.locked || meld.canasta) {
     return run
       ? "That run is a canasta — its wild cannot be taken."
-      : `That ${meld.rank} lay is a canasta — its wilds cannot be taken.`;
+      : `That ${meld.rank} play is a canasta — its wilds cannot be taken.`;
   }
   const wild = meld.cards.find((c) => c.id === wildId);
-  if (!wild) return "That card is not in the lay.";
+  if (!wild) return "That card is not in the play.";
   if (!isWild(wild)) return "Only wild cards (2s and jokers) can be taken.";
   const card = player.hand.find((c) => c.id === cardId);
   if (!card) return "That card is not in your hand.";
@@ -1365,7 +1463,7 @@ function takeWild(
   if (card.rank !== owed) {
     return run
       ? `That wild fills the ${owed}; you need a ${owed}.`
-      : `That lay is ${meld.rank}s; you need a ${meld.rank}.`;
+      : `That play is ${meld.rank}s; you need a ${meld.rank}.`;
   }
 
   // You must still be able to discard afterwards.
@@ -1379,8 +1477,8 @@ function takeWild(
   const after = [...meld.cards.filter((c) => c.id !== wildId), card];
   const naturals = after.filter((c) => !isWild(c)).length;
   const wildsLeft = after.filter(isWild).length;
-  if (naturals < 1) return "That lay has no naturals left to take the wild.";
-  if (wildsLeft > naturals) return "That lay would have more wilds than naturals.";
+  if (naturals < 1) return "That play has no naturals left to take the wild.";
+  if (wildsLeft > naturals) return "That play would have more wilds than naturals.";
 
   const previousValue = team.meldValue;
   meld.cards = run ? sortRun(after) : sortMeld(after);

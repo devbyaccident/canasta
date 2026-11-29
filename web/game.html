@@ -36,7 +36,7 @@
         </div>
       </section>
 
-      <section id="melds" class="melds" aria-label="Lays"></section>
+      <section id="melds" class="melds" aria-label="Cards played"></section>
 
       <section class="my-area">
         <div class="hand-head">
@@ -51,14 +51,14 @@
     <section id="rules" class="sheet" hidden>
       <div class="sheet-card help-card">
         <h2>How a turn works</h2>
-        <p class="hint">This game is a form of <strong>Polish Canasta</strong>. A <strong>lay</strong> is a set (same rank) or a run (same suit in order); wilds stand in for a card.</p>
+        <p class="hint">This game is a form of <strong>Polish Canasta</strong>. A <strong>play</strong> is a set (same rank) or a run (same suit in order); wilds stand in for a card.</p>
         <ol class="rules">
           <li><strong>Draw</strong> one card — from the stock, or take the whole pile if its top card fits your hand or your table (and is not a black 3).</li>
-          <li><strong>Lay</strong> if you can: three or more cards — one rank, or one suit in order (5♥ 6♥ 7♥). Wilds (2s and jokers) stand in for any card, anywhere in a run; just keep more natural cards than wilds (two aces and a 2 is fine). You can lay more than once in a turn.</li>
-          <li><strong>Discard</strong> one card to end your turn. If you drew from the stock and have a lay you can make, you must make it first.</li>
+          <li><strong>Play cards</strong> if you can: three or more cards — one rank, or one suit in order (5♥ 6♥ 7♥). Wilds (2s and jokers) stand in for any card, anywhere in a run; just keep more natural cards than wilds (two aces and a 2 is fine). You can play more than once in a turn.</li>
+          <li><strong>Discard</strong> one card to end your turn. If you drew from the stock and have a play you can make, you must make it first.</li>
         </ol>
         <ul class="rules">
-          <li><strong>Getting on the board:</strong> your team's first lays need <span id="rule-open-short">60</span> points.</li>
+          <li><strong>Getting on the board:</strong> your team's first plays need <span id="rule-open-short">60</span> points.</li>
           <li><strong>Canastas</strong> are <span id="rule-canasta-short">7</span> cards; the first is worth <span id="rule-closing-short">200</span>, and one with no wilds <span id="rule-clean-short">100</span> more.</li>
           <li><strong>Going out</strong> needs a canasta and scores +<span id="rule-out-short">100</span>. First team to <span id="rule-target-short">2000</span> wins.</li>
           <li><strong>Red 3s</strong> are points — tap one on your turn, once your team is on the board, to score <span id="rule-red3-short">100</span> and draw a replacement. One still in hand at the end costs 100.</li>
@@ -75,20 +75,20 @@
         <h2>How to play</h2>
         <p class="hint">This game is a form of <strong>Polish Canasta</strong>. House rules for the name vary, so the numbers below are this table's settings.</p>
         <ul class="rules">
-          <li><strong>A lay</strong> is a set (three or more of a rank) or a run (three or more of one suit in order, 3 through king, with an ace allowed on top of the king). You may lay either at any time.</li>
-          <li><strong>Wilds</strong> (2s, jokers) stand in for any card. They never outnumber real cards in a lay, and in a run a wild sits anywhere: a gap in the middle or either end (K-Joker-J is a run). When you lay a run, pick which card each wild stands for.</li>
+          <li><strong>A play</strong> is a set (three or more of a rank) or a run (three or more of one suit in order, 3 through king, with an ace allowed on top of the king). You may play either at any time.</li>
+          <li><strong>Wilds</strong> (2s, jokers) stand in for any card. They never outnumber real cards in a play, and in a run a wild sits anywhere: a gap in the middle or either end (K-Joker-J is a run). When you play a run, pick which card each wild stands for.</li>
           <li><strong>The pile</strong> never opens on a wild: a 2 or joker dealt to it goes back and the stock is reshuffled.</li>
           <li><strong>Runs</strong> grow at either end, or into a gap a wild left (add the Q to K-Joker-J). Anyone may take that wild, paid with the card it stood for.</li>
-          <li><strong>Adding cards:</strong> tap a lay on your table to add to it. You may lay several lays in one turn.</li>
-          <li><strong>Turn:</strong> draw from the stock (or take the pile), lay if you can, then discard one card.</li>
-          <li><strong>Laying is optional.</strong> When you are done, discard a card to end your turn. Your last card can only be discarded once your team has a canasta.</li>
+          <li><strong>Adding cards:</strong> tap a play on your table to add to it. You may play several times in one turn.</li>
+          <li><strong>Turn:</strong> draw from the stock (or take the pile), play cards if you can, then discard one card.</li>
+          <li><strong>Playing is optional.</strong> When you are done, discard a card to end your turn. Your last card can only be discarded once your team has a canasta.</li>
           <li><strong>Pile:</strong> anyone may take it if no black 3 is on top and the top card fits your hand (one card of its rank is enough) or your table.</li>
-          <li><strong>First lay</strong> on a team needs <span id="rule-open">60</span> points. A lay is three or more cards, with more natural cards than wilds.</li>
+          <li><strong>First play</strong> on a team needs <span id="rule-open">60</span> points. A play is three or more cards, with more natural cards than wilds.</li>
           <li><strong>Canastas:</strong> <span id="rule-canasta">7</span> cards. The first one is worth <span id="rule-closing">200</span>, any other <span id="rule-mixed">100</span>, and a canasta with no wilds adds <span id="rule-clean">100</span> more.</li>
           <li><strong>Going out</strong> (playing your last card) = +<span id="rule-out">100</span>, but only once your team has a canasta. The round also ends when the stock runs out.</li>
           <li><strong>Values:</strong> 4–10 are worth their number (an 8 is 8), J/Q/K = 10, aces and 2s = 20, red 3s = 100, jokers = 50, black 3s = 3.</li>
           <li><strong>Red 3s</strong> score <span id="rule-red3">100</span> each. They are not turned up for you: on your turn, once your team is on the board, tap one to show it — the 100 goes to your team and you draw a replacement at once. One left in hand at the end costs 100. <span id="rule-red3-double">A team with all four scores double.</span></li>
-          <li><strong>Threes are never laid.</strong> No set or run holds a red 3 or a black 3; a black 3 is only ever discarded.</li>
+          <li><strong>Threes are never played.</strong> No set or run holds a red 3 or a black 3; a black 3 is only ever discarded.</li>
           <li><strong>End of the round:</strong> the cards on each team's table score, every card left in hand is subtracted. Game to <span id="rule-target">2000</span>.</li>
           <li><strong>Stuck?</strong> Holding only your last card before your team has a canasta? The turn passes automatically.</li>
         </ul>
@@ -106,7 +106,7 @@
     <section id="game-log" class="sheet" hidden>
       <div class="sheet-card help-card">
         <h2>Game log</h2>
-        <p class="hint">Every draw, lay, discard and score, oldest first.</p>
+        <p class="hint">Every draw, play, discard and score, oldest first.</p>
         <ol id="log-list" class="game-log"></ol>
         <div class="sheet-actions">
           <button id="log-close" class="primary">Close</button>
@@ -119,7 +119,10 @@
         <h2>The pile</h2>
         <p id="pile-note" class="hint"></p>
         <ol id="pile-list" class="pile-list"></ol>
-        <button id="pile-close" class="primary">Close</button>
+        <div class="pile-actions">
+          <button id="pile-take" class="primary" hidden></button>
+          <button id="pile-close">Close</button>
+        </div>
       </div>
     </section>
 
