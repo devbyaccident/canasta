@@ -17,6 +17,7 @@ import { WebSocketServer } from "ws";
 import { Hub } from "./hub.ts";
 import { Store } from "./persistence.ts";
 import { initPush, publicKey } from "./push.ts";
+import { buildWeb } from "../build/web.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const projectRoot = resolve(here, "../..");
@@ -26,6 +27,16 @@ const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "0.0.0.0";
 const publicUrl = process.env.PUBLIC_URL ?? `http://localhost:${port}`;
 const pushSubject = process.env.PUSH_SUBJECT ?? `mailto:canasta@${new URL(publicUrl).hostname}`;
+
+// The browser loads the engine from web/shared, which `npm run build` generates
+// from src/shared. It is gitignored, so an image built without a build step
+// (the Dockerfile copies web/ as-is) would ship without it and every module
+// would 404 — the browser then reports an empty MIME type. Build it at startup
+// when it is missing, so a deploy can never serve a broken client.
+if (!existsSync(join(webRoot, "shared", "rules", "engine.js"))) {
+  console.log("web/shared is missing: building it from src/shared");
+  await buildWeb();
+}
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -59,11 +70,17 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, urlPath: string)
   }
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
   if (!existsSync(file)) {
-    // SPA-ish fallback: unknown paths go to the lobby.
+    // SPA-ish fallback: unknown paths go to the lobby. Anything that looks like
+    // an asset (has an extension) is a real 404: an empty body would be read by
+    // the browser as a module with no MIME type, which is a confusing error.
     if (!extname(urlPath)) {
       file = join(webRoot, "index.html");
     } else {
-      res.writeHead(404).end("Not found");
+      res.writeHead(404, {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      }).end(`Not found: ${urlPath}`);
       return;
     }
   }
